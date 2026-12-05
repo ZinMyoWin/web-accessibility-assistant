@@ -11,7 +11,7 @@ export function PagesTab({ pagesData }: { pagesData: ReportPageRow[] }) {
     return pagesData.find((page) => page.url === selectedUrl) ?? pagesData[0] ?? null
   }, [pagesData, selectedUrl])
 
-  const scannedCount = pagesData.filter((page) => page.status !== "skipped").length
+  const scannedCount = pagesData.filter((page) => page.status === "pass" || page.status === "issues").length
   const skippedCount = pagesData.filter((page) => page.status === "skipped").length
 
   if (pagesData.length === 0) {
@@ -35,7 +35,7 @@ export function PagesTab({ pagesData }: { pagesData: ReportPageRow[] }) {
           <div className="p-3">
             {pagesData.map((page) => (
               <button
-                key={`${page.status}-${page.url}`}
+                key={`${page.status}-${page.url || "Page URL not recorded"}`}
                 type="button"
                 aria-pressed={selectedPage?.url === page.url}
                 onClick={() => setSelectedUrl(page.url)}
@@ -55,7 +55,7 @@ export function PagesTab({ pagesData }: { pagesData: ReportPageRow[] }) {
                   </span>
                 </div>
                 <div className="break-all text-sm leading-relaxed text-foreground">
-                  {page.url}
+                  {page.url || "Page URL not recorded"}
                 </div>
                 {page.status !== "skipped" && (
                   <div className="mt-2 flex flex-wrap gap-1">
@@ -92,7 +92,7 @@ function SelectedPageIssues({ page }: { page: ReportPageRow }) {
             </span>
           </div>
           <h3 className="break-all text-base font-medium leading-relaxed text-foreground">
-            {page.url}
+            {page.url || "Page URL not recorded"}
           </h3>
         </div>
         {page.status !== "skipped" && (
@@ -171,8 +171,11 @@ function PageStatusBadge({ page }: { page: ReportPageRow }) {
   if (page.status === "skipped") {
     return <Badge variant="moderate" className="text-xs">Skipped</Badge>
   }
+  if (page.status === "unknown") {
+    return <Badge variant="serious" className="text-xs">Unassigned findings</Badge>
+  }
   if (page.status === "pass") {
-    return <Badge variant="minor" className="text-xs">Scanned · Pass</Badge>
+    return <Badge variant="minor" className="text-xs">Scanned · No automated findings</Badge>
   }
   return <Badge variant="serious" className="text-xs">Scanned · Issues</Badge>
 }

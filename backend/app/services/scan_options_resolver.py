@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.schemas.scan import ScanPageRequest
+from app.services.axe_scanner import DEFAULT_WCAG_STANDARD, effective_wcag_standard
 
 # Dashboard crawls stay bounded at five pages, matching the synchronous path.
 SYNC_CRAWL_PAGE_LIMIT = 5
@@ -21,7 +22,6 @@ DEFAULT_PAGE_LIMIT = 5
 DEFAULT_CRAWL_DEPTH = 3
 DEFAULT_REQUEST_DELAY_MS = 250
 DEFAULT_PAGE_TIMEOUT_MS = 15000
-DEFAULT_WCAG_STANDARD = "wcag21aa"
 DEFAULT_INCLUDE_BEST_PRACTICES = True
 VALID_MODES = ("single", "multi")
 
@@ -168,8 +168,7 @@ def _pick_wcag_standard(
         candidate = str(request.wcag_standard)
     else:
         candidate = str(_pref_value(preferences, "wcag_standard") or "")
-    normalized = candidate.strip().lower()
-    return normalized or DEFAULT_WCAG_STANDARD
+    return effective_wcag_standard(candidate)
 
 
 def _pick_include_best_practices(

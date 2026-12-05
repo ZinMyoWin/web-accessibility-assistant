@@ -133,9 +133,9 @@ def test_notify_severities_normalizes_and_deduplicates():
 def test_get_preferences_endpoint_returns_notification_fields(monkeypatch):
     app.dependency_overrides[get_db_session] = lambda: _fake_db()
     current_user = _auth_user()
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, _token: current_user)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, _token: current_user)
     monkeypatch.setattr(
-        "app.main.get_preferences",
+        "app.api.preferences.get_preferences",
         lambda _db, _user_id: SimpleNamespace(encrypted_api_key=None),
     )
 
@@ -158,7 +158,7 @@ def test_update_preferences_endpoint_accepts_partial_notification_update(monkeyp
     app.dependency_overrides[get_db_session] = lambda: _fake_db()
     current_user = _auth_user()
     captured: dict[str, object] = {}
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, _token: current_user)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, _token: current_user)
 
     def fake_update_preferences(_db, user_id, update_data):
         captured["user_id"] = user_id
@@ -170,7 +170,7 @@ def test_update_preferences_endpoint_accepts_partial_notification_update(monkeyp
             notify_severities=["medium"],
         )
 
-    monkeypatch.setattr("app.main.update_preferences", fake_update_preferences)
+    monkeypatch.setattr("app.api.preferences.update_preferences", fake_update_preferences)
 
     client = TestClient(app)
     response = client.put(
@@ -203,7 +203,7 @@ def test_update_preferences_endpoint_accepts_partial_notification_update(monkeyp
 def test_update_preferences_endpoint_rejects_out_of_bounds_threshold(monkeypatch):
     app.dependency_overrides[get_db_session] = lambda: _fake_db()
     current_user = _auth_user()
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, _token: current_user)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, _token: current_user)
 
     client = TestClient(app)
     response = client.put(

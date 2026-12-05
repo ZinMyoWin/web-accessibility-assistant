@@ -132,7 +132,7 @@ If you build this image, Docker creates a backend environment that already knows
 
 ### What
 
-We created [backend/.dockerignore](web-accessibility-assistant/backend/.dockerignore).
+We created [backend/.dockerignore](../../backend/.dockerignore).
 
 ### Why
 
@@ -168,7 +168,7 @@ venv/
 
 ### What
 
-We created [frontend/Dockerfile](web-accessibility-assistant/frontend/Dockerfile).
+We created [frontend/Dockerfile](../../frontend/Dockerfile).
 
 ### Why
 
@@ -251,7 +251,7 @@ from the browser.
 
 ### What
 
-We created [frontend/.dockerignore](web-accessibility-assistant/frontend/.dockerignore).
+We created [frontend/.dockerignore](../../frontend/.dockerignore).
 
 ### Why
 
@@ -279,7 +279,7 @@ build/
 
 ### What
 
-We created [docker-compose.yml](web-accessibility-assistant/docker-compose.yml).
+We created [docker-compose.yml](../../docker-compose.yml).
 
 ### Why
 
@@ -369,7 +369,7 @@ With `depends_on`, the startup order is safer:
 
 ### What
 
-We updated [README.md](web-accessibility-assistant/README.md).
+We updated [README.md](../../README.md).
 
 ### Why
 

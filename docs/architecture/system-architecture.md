@@ -1,5 +1,7 @@
 # System Architecture
 
+**Current organization (16 November 2026):** Read [the code organization guide](code-organization.md) for the complete folder and endpoint map. This document retains the detailed behavior explanations; the refactor moves ownership without changing those behaviors.
+
 ## 1. Project Purpose
 
 The **Web Accessibility Audit and Repair Assistant** is a web-based system that scans webpages, detects accessibility issues, and returns developer-friendly repair guidance.
@@ -237,13 +239,13 @@ Responsibilities:
 
 - create the FastAPI app
 - configure CORS
-- expose API routes
-- coordinate live scan handling
-- expose saved scan endpoints
-- expose authentication endpoints
-- enforce rate limits on scan creation and auth endpoints
-- expose the Prometheus-style `/metrics` endpoint
-- support lightweight saved-scan reads via `include_issues=false`
+- register feature routers from `backend/app/api/`
+
+Settings live in `backend/app/config.py`. HTTP checks live in `api/dependencies.py`; scan background execution and shared queue callbacks live in `services/scan_jobs.py`.
+
+### `backend/app/api/`
+
+Routers own HTTP handling: `auth.py` for accounts, `scans.py` for execution/history/queue/cancel, `repairs.py` for generated guidance/exports, `preferences.py` for settings, `system.py` for health/metrics/demo pages and `mcp.py` for the internal bridge. Authentication, error messages, response schemas and URLs remain unchanged.
 
 Current routes:
 
@@ -311,7 +313,7 @@ Defines sign-up, login, current-user, and auth response models.
 
 ### `backend/app/services/page_scanner.py`
 
-Contains the live scan pipeline.
+Coordinates the live scan pipeline. Focused helpers now live under `backend/app/services/scanning/`: `types.py`, `settings.py`, `html_checks.py`, `browser.py`, `screenshots.py`, `crawl_urls.py` and `timing.py`. The responsibilities below describe the whole pipeline, not one file.
 
 Responsibilities:
 
@@ -484,7 +486,9 @@ Responsibilities:
 - create signed JWT access tokens
 - hash JWT `jti` values before session persistence
 
-### `backend/app/repositories/scan_repository.py`
+### Scan repositories
+
+`scan_repository.py` owns job lifecycle. `scan_history_repository.py` owns history queries and response mapping; `scan_queue_repository.py` owns progress and queue edits; `scan_issue_repository.py` owns issue rows. Existing `scan_repository` imports remain available. Transaction boundaries are unchanged.
 
 Contains persistence logic for scans.
 
@@ -1015,19 +1019,19 @@ Use this map before editing. It reduces the chance of putting logic in the wrong
 
 | Change | Start Here | Usually Also Check |
 |---|---|---|
-| Add or change an API route | `backend/app/main.py` | matching schema, repository/service, `backend/tests/test_api_smoke.py` |
+| Add or change an API route | the matching feature router in `backend/app/api/` | matching schema, repository/service, `backend/tests/test_api_smoke.py` |
 | Change request or response JSON | `backend/app/schemas/` | frontend callers in `frontend/src/lib/` and related tests |
 | Change database fields | `backend/app/models/` | repository mapping, Alembic migration, repository tests |
-| Change scanning rules | `backend/app/services/page_scanner.py` | `axe_scanner.py`, scanner unit tests, issue mapping UI |
+| Change scanning rules | `backend/app/services/scanning/html_checks.py` | `axe_scanner.py`, scanner unit tests, issue mapping UI |
 | Change worker behavior | `backend/app/scan_worker.py` | queue functions in `scan_repository.py`, both Compose files |
-| Change login/session behavior | `frontend/src/lib/auth-options.ts` and `backend/app/main.py` | `AuthContext.tsx`, auth repository/service, auth tests |
-| Change saved scan/report data | `backend/app/schemas/history.py` and `frontend/src/lib/saved-scans.ts` | reports/issues/history components and tests |
+| Change login/session behavior | `frontend/src/lib/auth-options.ts` and `backend/app/api/auth.py` | `AuthContext.tsx`, auth repository/service, auth tests |
+| Change saved scan/report data | `backend/app/schemas/history.py` and `frontend/src/lib/saved-scans/` | reports/issues/history components and tests |
 | Change preferences | `backend/app/schemas/preferences.py` | model, repository, `PreferencesContext.tsx`, preferences components, `backend/app/services/scan_options_resolver.py`, `axe_scanner.build_axe_tag_values` |
-| Change scan cancellation | `POST /scans/{scan_id}/cancel` in `backend/app/main.py` | cancel functions in `scan_repository.py`, `page_scanner.py`/`scan_worker.py`, dashboard cancel UI, `frontend/e2e/scan-cancel.spec.ts` |
+| Change scan cancellation | `POST /scans/{scan_id}/cancel` in `backend/app/api/scans.py` | cancel functions in `scan_repository.py`, `page_scanner.py`/`scan_worker.py`, dashboard cancel UI, `frontend/e2e/scan-cancel.spec.ts` |
 | Change repair-bundle export | `backend/app/services/repair_bundle_service.py` | `GET /scans/{scan_id}/repair-suggestion-bundle`, `AiSuggestionsTab.tsx`, bundle/export tests |
-| Change scan performance knobs or browser lifecycle | `backend/app/services/page_scanner.py`, `backend/app/scan_worker.py` | env defaults, benchmark harness in `scripts/perf/`, `docs/architecture/performance-*.md` |
+| Change scan performance knobs or browser lifecycle | `backend/app/services/scanning/`, `backend/app/scan_worker.py` | env defaults, benchmark harness in `scripts/perf/`, `docs/architecture/performance-*.md` |
 | Change DB indexes or query shape | `backend/alembic/versions/`, `backend/app/repositories/scan_repository.py` | migration head, benchmark evidence, repository tests |
-| Change metrics or rate limits | `backend/app/services/metrics.py`, `backend/app/services/rate_limit.py`, `backend/app/main.py` | configuration tables, smoke/unit tests, observability notes |
+| Change metrics or rate limits | `backend/app/services/metrics.py`, `backend/app/services/rate_limit.py`, `backend/app/api/dependencies.py`, `backend/app/api/system.py` | configuration tables, smoke/unit tests, observability notes |
 | Change browser E2E coverage | `frontend/e2e/` | `frontend/playwright.config.ts`, `.github/workflows/quality-gate.yml`; keep role/text selectors stable |
 
 ### Safe backend sequence
@@ -1043,7 +1047,7 @@ Use this map before editing. It reduces the chance of putting logic in the wrong
 
 1. Check for an existing component or data mapper before adding one.
 2. Keep bearer headers centralized through `frontend/src/lib/api.ts`.
-3. Keep saved-scan API mapping in `frontend/src/lib/saved-scans.ts`.
+3. Keep saved-scan API mapping in `frontend/src/lib/saved-scans/`.
 4. Preserve loading, empty, error, queued, running, complete, and failed states.
 5. Run typecheck, component tests, and a production build.
 
@@ -1068,17 +1072,17 @@ Configuration is read from environment variables; secrets must not be committed.
 |---|---|---|
 | `DATABASE_URL` | `backend/app/db.py` | PostgreSQL connection string |
 | `AUTH_JWT_SECRET` | `backend/app/services/auth_service.py` | Signs backend bearer tokens |
-| `FRONTEND_URL`, `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_REGEX` | `backend/app/main.py` | Allowed browser origins |
-| `SCAN_EXECUTION_MODE` | `backend/app/main.py` | `worker` queues scans; other values use local background behavior |
+| `FRONTEND_URL`, `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_REGEX` | `backend/app/config.py` | Allowed browser origins |
+| `SCAN_EXECUTION_MODE` | `backend/app/config.py` | `worker` queues scans; other values use local background behavior |
 | `SCAN_WORKER_POLL_INTERVAL_SECONDS` | `backend/app/scan_worker.py` | Worker polling delay (default 0.5s) |
 | `SCAN_WORKER_REPLICAS` | `docker-compose.yml` | Number of scan-worker containers (default 1) |
 | `SCAN_WORKER_STALE_AFTER_SECONDS` | `backend/app/scan_worker.py` | Age at which a running job can be recovered |
 | `SCAN_WORKER_ID` | `backend/app/scan_worker.py` | Optional explicit worker identifier |
-| `FRONTEND_BASE_URL` | `backend/app/main.py` | Base URL used to build reset links |
-| `PASSWORD_RESET_LOG_LINKS` | `backend/app/main.py` | Local-only switch for printing reset links |
-| `CLOUDINARY_URL` | `backend/app/services/page_scanner.py` | Enables hosted screenshot uploads |
-| `CLOUDINARY_SCREENSHOT_FOLDER` | `page_scanner.py` | Cloudinary destination folder |
-| `CLOUDINARY_SCREENSHOT_FALLBACK` | `page_scanner.py` | Allows inline data URL fallback after upload failure |
+| `FRONTEND_BASE_URL` | `backend/app/api/auth.py` | Base URL used to build reset links |
+| `PASSWORD_RESET_LOG_LINKS` | `backend/app/config.py` | Local-only switch for printing reset links |
+| `CLOUDINARY_URL` | `backend/app/services/scanning/screenshots.py` | Enables hosted screenshot uploads |
+| `CLOUDINARY_SCREENSHOT_FOLDER` | `scanning/screenshots.py` | Cloudinary destination folder |
+| `CLOUDINARY_SCREENSHOT_FALLBACK` | `scanning/screenshots.py` | Allows inline data URL fallback after upload failure |
 | `ENCRYPTION_KEY` | `backend/app/utils/encryption.py` | Encrypts provider API keys stored in preferences |
 
 ### Performance, reliability and observability knobs
@@ -1087,10 +1091,10 @@ Configuration is read from environment variables; secrets must not be committed.
 |---|---|---|---|
 | `SCAN_BROWSER_REUSE_ENABLED` | `true` | `scan_worker.py` | Worker reuses one Chromium across jobs; `false` restores per-scan browser lifecycle |
 | `SCAN_BROWSER_MAX_JOBS` | `250` | `scan_worker.py` | Recycle the reused browser after N jobs (controls memory growth) |
-| `SCAN_RENDER_IDLE_TIMEOUT_MS` | `1500` | `page_scanner.py` | Network-idle ceiling per page |
-| `SCAN_RENDER_SETTLE_MS` | `100` | `page_scanner.py` | Extra settle wait after load/network-idle |
-| `SCAN_MAX_SCREENSHOTS` | `10` | `page_scanner.py` | Maximum unique screenshots captured per page |
-| `SCAN_MAX_SECONDS` | `240` | `page_scanner.py` | Wall-clock budget for a multi-page crawl |
+| `SCAN_RENDER_IDLE_TIMEOUT_MS` | `1500` | `scanning/settings.py` | Network-idle ceiling per page |
+| `SCAN_RENDER_SETTLE_MS` | `100` | `scanning/settings.py` | Extra settle wait after load/network-idle |
+| `SCAN_MAX_SCREENSHOTS` | `10` | `scanning/settings.py` | Maximum unique screenshots captured per page |
+| `SCAN_MAX_SECONDS` | `240` | `scanning/settings.py` | Wall-clock budget for a multi-page crawl |
 | `AXE_SCRIPT_PATH` | vendored `backend/app/assets/axe.min.js` | `axe_scanner.py` | Override the axe-core asset path (CDN is fallback only) |
 | `SCAN_ALLOW_PRIVATE_TARGETS` | `true` | `url_utils.py` | Allow private/loopback scan targets; set `false` in production |
 | `DB_POOL_SIZE` | `5` | `db.py` | SQLAlchemy pool size (PostgreSQL only) |
@@ -1099,9 +1103,9 @@ Configuration is read from environment variables; secrets must not be committed.
 | `DB_POOL_RECYCLE` | `1800` | `db.py` | Recycle connections older than N seconds |
 | `DB_POOL_PRE_PING` | `true` | `db.py` | Validate pooled connections before use |
 | `RATE_LIMIT_ENABLED` | `true` | `rate_limit.py` | Master switch for the in-process token-bucket limiter |
-| `RATE_LIMIT_SCAN_PER_MINUTE` | `30` | `main.py` | Per-authenticated-user scan limit |
-| `RATE_LIMIT_AUTH_PER_MINUTE` | `10` | `main.py` | Per-client-IP auth limit |
-| `METRICS_ENABLED` | `true` | `main.py` | Expose `GET /metrics` (404 when false) |
+| `RATE_LIMIT_SCAN_PER_MINUTE` | `30` | `api/dependencies.py` | Per-authenticated-user scan limit |
+| `RATE_LIMIT_AUTH_PER_MINUTE` | `10` | `api/dependencies.py` | Per-client-IP auth limit |
+| `METRICS_ENABLED` | `true` | `api/system.py` | Expose `GET /metrics` (404 when false) |
 | `SCAN_SLOW_LOG_SECONDS` | `10` | `metrics.py` | Emit a structured slow-scan log line above this duration |
 
 Caveats: browser reuse keeps a Chromium process (~150–300 MB RSS) per worker; rate-limit buckets, metrics and phase timings are per process/worker; and the connection-pool settings must respect the managed PostgreSQL connection cap (`replicas × (DB_POOL_SIZE + DB_MAX_OVERFLOW)`).

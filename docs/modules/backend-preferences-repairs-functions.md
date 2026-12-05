@@ -37,7 +37,7 @@ The [preferences schema](../../backend/app/schemas/preferences.py) defines `AppP
 
 ## Preferences routes and repository
 
-All three routes in [main.py](../../backend/app/main.py) resolve the backend bearer token to a user first. Missing or invalid authentication returns HTTP 401. Responses use `AppPreferencesResponse.model_validate` followed by a copy with `has_api_key` set from stored ciphertext; neither key is sent back. Database errors are not given special handling by these route functions.
+All three routes in [api/preferences.py](../../backend/app/api/preferences.py) resolve the backend bearer token to a user first. Missing or invalid authentication returns HTTP 401. Responses use `AppPreferencesResponse.model_validate` followed by a copy with `has_api_key` set from stored ciphertext; neither key is sent back. Database errors are not given special handling by these route functions.
 
 | Route function | Inputs, calls, output and side effects |
 | --- | --- |
@@ -59,7 +59,7 @@ The scan route gets preferences and passes the request and row to `resolve_scan_
 
 ## Repair routes
 
-Each route in [main.py](../../backend/app/main.py) first resolves the authenticated user and fetches the scan by both scan ID and user ID. An inaccessible or missing scan returns HTTP 404; an invalid bearer session returns HTTP 401. Inputs such as invalid UUIDs or request bodies can fail request validation.
+Each route in [api/repairs.py](../../backend/app/api/repairs.py) first resolves the authenticated user and fetches the scan by both scan ID and user ID. An inaccessible or missing scan returns HTTP 404; an invalid bearer session returns HTTP 401. Inputs such as invalid UUIDs or request bodies can fail request validation.
 
 ### `get_repair_suggestion_groups` — `GET /scans/{scan_id}/repair-suggestion-groups`
 

@@ -2,7 +2,19 @@
 
 This tracker records evidence for the documentation and audit started on 6 November 2026. An inventory entry means a module has been located; it does **not** mean every function is documented or verified. Existing uncommitted application and MCP work was already present when this effort started.
 
-## Coverage checklist
+## 16 November 2026: code organization completed
+
+**What:** The backend now has feature routers, scanner modules and separate scan lifecycle/history/queue/issue repositories. The frontend now separates saved-scan API calls, types and display mapping, polling, progress and Issues state. See the [code organization guide](architecture/code-organization.md) for the current map and extension rules.
+
+**Why:** The largest files mixed unrelated responsibilities. The refactor keeps the existing framework conventions and behavior while making their owners easier to locate.
+
+**How verified:** All 234 backend tests and 132 frontend tests passed, including three new Issues hook checks. TypeScript and the production build passed. All 16 Chromium E2E tests passed against the production build with mocked backend requests. Real scanner checks against local fixtures exercised JavaScript-rendered content (8 issues), forced raw-HTML fallback with axe and screenshots (22 issues), and a five-page rendered crawl (9 issues). Benchmark hooks recorded work in the extracted modules. The full OpenAPI document matched its pre-refactor snapshot across 27 documented paths. Syntax-tree comparison confirmed 137 moved Python functions/classes were unchanged, allowing only the route decorator receiver to change. Static graphs found no local import cycles across 52 backend modules and 121 frontend runtime source files. All 1,407 local documentation targets resolved; whitespace checks passed. An independent reviewer found no actionable regression.
+
+Environment-file reads were intercepted before file contents were opened during build/E2E, and Vitest environment-file loading was disabled. Verification used synthetic settings. Local test-server access required running the checks with network access. The axe asset checksum check now normalizes Windows CRLF before checking the existing size/hash; the asset is unchanged.
+
+**Remaining limits:** No live PostgreSQL/worker deployment, migration, production OAuth account link, external AI generation or Cloudinary upload was exercised. The earlier audit findings remain open. Earlier validation entries below describe their own dates and do not override these newer results.
+
+## Earlier audit coverage checklist
 
 | Area | Current coverage | Remaining work |
 |---|---|---|
@@ -12,7 +24,7 @@ This tracker records evidence for the documentation and audit started on 6 Novem
 | MCP | Frontend and backend entry points identified; [integration guide](guides/mcp-integration.md) and [backend bridge reference](modules/mcp-backend-functions.md) are available. | Complete frontend helper review; verify configuration, account linking and client access in a real deployment. |
 | Infrastructure, migrations, tests and documentation | Compose, Dockerfiles, CI, dependency manifests, [migration chain](architecture/database-migrations.md), [frontend tests](engineering/frontend-tests.md) and [backend tests/benchmarks](engineering/backend-tests-and-benchmarks.md) surveyed; [onboarding](getting-started/developer-onboarding.md) and [operations](engineering/testing-and-operations.md) guides added. | Independently verify migration details and configuration references, run applicable checks and test a dedicated live stack. |
 | Security, correctness and maintainability audit | Selected source-based findings and priorities recorded in the [audit report](audits/code-quality-report.md). | Reproduce and characterize findings, review remaining modules, assess dependencies and complete an independent security review. |
-| Safe refactoring | Decisions recorded in [refactoring changelog](audits/refactoring-changelog.md). | Establish characterization tests and implement only appropriately scoped changes; no application behavior has been refactored in this documentation pass. |
+| Safe refactoring | The 16 November responsibility refactor and verification are recorded above and in [refactoring changelog](audits/refactoring-changelog.md). | Behavior-changing fixes from the audit remain separate work; characterize concurrency on PostgreSQL before changing transaction or worker-ownership rules. |
 | Documentation validation | A local check resolved 1,048 relative file/directory targets across 29 documents and matched 15 heading anchors with an approximate GitHub slug algorithm; independent reviewers spot-checked selected diagrams and source claims. | Complete diagram checks, reconcile every owned function with the guides and remove any remaining stale claims. |
 
 ## Validation record

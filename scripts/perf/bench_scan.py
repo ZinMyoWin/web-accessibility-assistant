@@ -66,7 +66,7 @@ COLD_RESULT_PREFIX = "COLD_RESULT_JSON:"
 # Deterministic fixtures
 # ---------------------------------------------------------------------------
 # The issue-dense and JS-rendered fixtures are HTML-equivalent replicas of the
-# deterministic test routes in backend/app/main.py (GET /test/page-bad and
+# deterministic test routes in backend/app/api/system.py (GET /test/page-bad and
 # GET /test/page-js-rendered) so scanner results here are comparable to the
 # documented smoke-test pages.  The multi-page fixture is a five-page linked
 # site with known, fixed violations.
@@ -318,6 +318,8 @@ def _wait_for_server(url: str, timeout_seconds: float) -> None:
 
 page_scanner = None  # set by _load_app()
 axe_scanner = None  # set by _load_app()
+scanner_browser = None  # set by _load_app()
+scanner_screenshots = None  # set by _load_app()
 
 
 def _ensure_backend_on_path() -> None:
@@ -328,16 +330,19 @@ def _ensure_backend_on_path() -> None:
 
 def _load_app() -> float:
     """Import the scanner modules, returning the import duration in seconds."""
-    global page_scanner, axe_scanner
+    global page_scanner, axe_scanner, scanner_browser, scanner_screenshots
 
     _ensure_backend_on_path()
     started = time.perf_counter()
     from app.services import axe_scanner as loaded_axe_scanner
     from app.services import page_scanner as loaded_page_scanner
+    from app.services.scanning import browser, screenshots
 
     duration = time.perf_counter() - started
     page_scanner = loaded_page_scanner
     axe_scanner = loaded_axe_scanner
+    scanner_browser = browser
+    scanner_screenshots = screenshots
     return duration
 
 
@@ -504,16 +509,18 @@ def _install_instrumentation() -> ExitStack:
         setattr(module, name, wrapper)
         stack.callback(setattr, module, name, original)
 
-    # page_scanner module-level functions.
-    patch_attr(page_scanner, "_wait_for_rendered_content", "render_wait")
-    patch_attr(page_scanner, "_wait_for_static_content", "static_wait")
+    # Patch each call site's module so timings include rendered and fallback work.
+    patch_attr(scanner_browser, "_wait_for_rendered_content", "render_wait")
+    patch_attr(scanner_browser, "_wait_for_static_content", "static_wait")
     patch_attr(page_scanner, "_fetch_page_html", "fetch_html")
     patch_attr(page_scanner, "_parse_page_html", "parse_html")
     patch_attr(page_scanner, "_build_issues", "build_issues")
-    patch_attr(page_scanner, "_prepare_html_for_screenshot", "prepare_html")
-    patch_attr(page_scanner, "_attach_issue_screenshots", "screenshots_total")
-    patch_attr(page_scanner, "_capture_screenshot_bytes", "screenshot_capture", nested=True)
-    patch_attr(page_scanner, "_store_screenshots_concurrently", "screenshot_store", nested=True)
+    patch_attr(scanner_browser, "_parse_page_html", "parse_html")
+    patch_attr(scanner_browser, "_build_issues", "build_issues")
+    patch_attr(scanner_browser, "_prepare_html_for_screenshot", "prepare_html")
+    patch_attr(scanner_browser, "_attach_issue_screenshots", "screenshots_total")
+    patch_attr(scanner_screenshots, "_capture_screenshot_bytes", "screenshot_capture", nested=True)
+    patch_attr(scanner_screenshots, "_store_screenshots_concurrently", "screenshot_store", nested=True)
     # page_scanner imports `sleep` directly into its module namespace; patching
     # that attribute captures the artificial inter-page crawl delay.
     patch_attr(page_scanner, "sleep", "request_delay")
@@ -543,7 +550,7 @@ def _install_instrumentation() -> ExitStack:
     original_new_page = page_scanner.BrowserSession.new_page
     original_ensure_browser = page_scanner.BrowserSession._ensure_browser
     original_close = page_scanner.BrowserSession.close
-    original_new_context = page_scanner._new_browser_context
+    original_new_context = scanner_browser._new_browser_context
 
     def timed_ensure_browser(self):
         global _CHROMIUM_VERSION
@@ -587,11 +594,11 @@ def _install_instrumentation() -> ExitStack:
     page_scanner.BrowserSession._ensure_browser = timed_ensure_browser
     page_scanner.BrowserSession.new_page = timed_new_page
     page_scanner.BrowserSession.close = timed_close
-    page_scanner._new_browser_context = timed_new_context
+    scanner_browser._new_browser_context = timed_new_context
     stack.callback(setattr, page_scanner.BrowserSession, "_ensure_browser", original_ensure_browser)
     stack.callback(setattr, page_scanner.BrowserSession, "new_page", original_new_page)
     stack.callback(setattr, page_scanner.BrowserSession, "close", original_close)
-    stack.callback(setattr, page_scanner, "_new_browser_context", original_new_context)
+    stack.callback(setattr, scanner_browser, "_new_browser_context", original_new_context)
 
     return stack
 
@@ -736,7 +743,7 @@ WORKER_SCENARIOS = [
 ALL_SCENARIOS = [*SCENARIOS, *WORKER_SCENARIOS]
 
 SPECIAL_PATCHES = {
-    "no_screenshots": lambda: _patch_attr_ctx(page_scanner, "_attach_issue_screenshots", lambda page, issues: None),
+    "no_screenshots": lambda: _patch_attr_ctx(scanner_browser, "_attach_issue_screenshots", lambda page, issues: None),
     "browser_unavailable": lambda: _patch_attr_ctx(
         page_scanner.BrowserSession, "_ensure_browser", lambda self: None
     ),

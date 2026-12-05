@@ -15,10 +15,10 @@ The inventory was checked against `backend/app`, `backend/tests`, `backend/alemb
 
 | Source file | Status and current coverage | Remaining boundary |
 | --- | --- | --- |
-| [app/main.py](../../backend/app/main.py) | **Function reference:** [API routes and helpers](../modules/backend-api-functions.md); [auth reference](../modules/backend-auth-functions.md) goes deeper on account routes. | Individual branches, all frontend callers, unexpected errors and live CORS/runtime behavior are not fully verified. |
+| [app/api/](../../backend/app/api/) | **Function reference:** [API routes and helpers](../modules/backend-api-functions.md); [auth reference](../modules/backend-auth-functions.md) goes deeper on account routes. | Individual branches, all frontend callers, unexpected errors and live CORS/runtime behavior are not fully verified. |
 | [app/db.py](../../backend/app/db.py) | **Function reference:** [foundations](../modules/backend-foundations-functions.md) describes URL selection, engine/session caching, pool settings and errors. | Driver-specific behavior, actual connection settings and deployed pool limits remain unverified. |
 | [app/scan_worker.py](../../backend/app/scan_worker.py) | **Function reference:** [scanner and worker](../modules/backend-scan-functions.md) covers loop, job, callback, browser manager and configuration helpers. | Worker ownership, process failures and PostgreSQL concurrency require runtime characterization. |
-| [app/mcp_routes.py](../../backend/app/mcp_routes.py) | **Function reference:** [MCP bridge](../modules/mcp-backend-functions.md) covers identity dependencies and routes. | Live identity/provider setup and all concurrency/error paths remain unverified. |
+| [app/api/mcp.py](../../backend/app/api/mcp.py) | **Function reference:** [MCP bridge](../modules/mcp-backend-functions.md) covers identity dependencies and routes. | Live identity/provider setup and all concurrency/error paths remain unverified. |
 
 ## Services and utilities
 

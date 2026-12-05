@@ -39,7 +39,7 @@ The arrows show who communicates with whom. The worker reads waiting scan jobs f
 
 1. The user opens the [dashboard](<../../frontend/src/app/(dashboard)/dashboard/page.tsx>) and enters a website address.
 2. The dashboard uses [`useDashboardScan`](../../frontend/src/hooks/useDashboardScan.ts). Its `handleScan` function sends the address and scan options to the backend.
-3. The backend receives the request in `scan_single_page` in [`main.py`](../../backend/app/main.py). It checks the user's session and combines the request with saved preferences.
+3. The backend receives the request in `scan_single_page` in [`api/scans.py`](../../backend/app/api/scans.py). It checks the user's session and combines the request with saved preferences.
 4. In worker mode, the backend saves a waiting job and returns its ID. The [worker](../../backend/app/scan_worker.py) takes the job and calls [`scan_page`](../../backend/app/services/page_scanner.py).
 5. The scanner visits the page and runs checks. The worker saves progress and findings through the [scan repository](../../backend/app/repositories/scan_repository.py).
 6. While it waits, the dashboard repeatedly asks for the saved scan. It shows progress and then the result.
@@ -56,7 +56,7 @@ If the scan stays waiting, check whether the worker is running and using the sam
 ### Answers and explanations
 
 1. `handleScan` in [`useDashboardScan.ts`](../../frontend/src/hooks/useDashboardScan.ts) sends a `POST` request to `/scan/page`. `POST` means it is asking the server to process new information.
-2. `scan_single_page` in [`main.py`](../../backend/app/main.py) calls `get_preferences` and passes the result to `resolve_scan_settings`. Explicit request values can override saved values.
+2. `scan_single_page` in [`api/scans.py`](../../backend/app/api/scans.py) calls `get_preferences` and passes the result to `resolve_scan_settings`. Explicit request values can override saved values.
 3. `complete_running_scan` in [`scan_repository.py`](../../backend/app/repositories/scan_repository.py) stores the final result. It looks up the scan by ID and does not check the current worker's identity. The [audit](../audits/code-quality-report.md) explains why this needs more testing.
 4. [`ScanHistoryPage`](<../../frontend/src/app/(dashboard)/scan-history/page.tsx>) requests a page of results and sorts those loaded rows in the browser. Its sort does not order the entire history across pages.
 

@@ -32,7 +32,7 @@ Pool settings are per engine/process, so multiple API and worker processes can c
 
 ### What and why
 
-[rate_limit.py](../../backend/app/services/rate_limit.py) implements token buckets to slow repeated requests. Each identity starts with a capacity of tokens; a request consumes one, and tokens refill over time. The [API helper](../../backend/app/main.py) turns a denial into HTTP 429 and `Retry-After`. Signup, login and forgot-password use the socket peer IP; scan submission uses the authenticated user's ID. Other routes are not automatically limited by this module. MCP has a separate database-backed limiter described in [Backend data and services](backend-data-and-services.md).
+[rate_limit.py](../../backend/app/services/rate_limit.py) implements token buckets to slow repeated requests. Each identity starts with a capacity of tokens; a request consumes one, and tokens refill over time. The [API helper](../../backend/app/api/dependencies.py) turns a denial into HTTP 429 and `Retry-After`. Signup, login and forgot-password use the socket peer IP; scan submission uses the authenticated user's ID. Other routes are not automatically limited by this module. MCP has a separate database-backed limiter described in [Backend data and services](backend-data-and-services.md).
 
 ### Functions and state
 
@@ -48,7 +48,7 @@ The lock coordinates threads **within one process**, not separate API processes 
 
 ### What and why
 
-[metrics.py](../../backend/app/services/metrics.py) keeps a small in-memory registry and renders Prometheus text. The scan repository records terminal/completion information; the API's rate-limit helper records denied requests. `GET /metrics` in [main.py](../../backend/app/main.py) refreshes database-wide queue and worker-attempt gauges, then returns the registry. The endpoint has no authentication check in its handler. When enabled on an exposed backend, its operational data is reachable unless access is restricted elsewhere.
+[metrics.py](../../backend/app/services/metrics.py) keeps a small in-memory registry and renders Prometheus text. The scan repository records terminal/completion information; the API's rate-limit helper records denied requests. `GET /metrics` in [api/system.py](../../backend/app/api/system.py) refreshes database-wide queue and worker-attempt gauges, then returns the registry. The endpoint has no authentication check in its handler. When enabled on an exposed backend, its operational data is reachable unless access is restricted elsewhere.
 
 `METRICS_ENABLED` defaults to enabled unless it is set to a recognized false-like value; `metrics_enabled()` controls the route's 404 behavior. It does not turn off every recording call. `SCAN_SLOW_LOG_SECONDS` controls the slow-log threshold, defaulting to 10 seconds; `get_slow_scan_threshold_seconds()` uses the default for an invalid value and clamps a valid value at zero.
 

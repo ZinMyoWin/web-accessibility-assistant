@@ -7,7 +7,7 @@ import type { IssueListItem } from "@/lib/saved-scans"
 const issue: IssueListItem = {
   id: "issue-1", title: "Image is missing alternative text", severity: "high", category: "Images",
   selector: "img.hero", wcag: "1.1.1", level: "A", element: "<img>", impact: "People using screen readers miss this image.",
-  fix: "Add useful alternative text.", finderHint: "Find the hero image.", pageUrl: "https://example.com/", pages: ["https://example.com/"],
+  fix: "Add useful alternative text.", finderHint: "Find the hero image.", pageUrl: "https://example.com/", affectedPageCount: 1, pages: ["https://example.com/"],
   source: null, line: null, column: null, sourceHint: null, domPath: null, textPreview: null, screenshotDataUrl: null,
 }
 

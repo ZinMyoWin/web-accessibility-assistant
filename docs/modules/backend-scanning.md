@@ -79,7 +79,7 @@ The multi-page path scans the starting page, derives normalized links and proces
 | `POST /scans/{id}/queue/prioritize` | Move a matching queued URL to the front. |
 | `DELETE /scans` | Delete the authenticated user's scan rows; related issue rows are configured to cascade. |
 
-All these routes authenticate using a bearer session and scope the initial lookup or query by user. Queue controls return the unchanged scan for terminal jobs or, for prioritization, a URL that is not queued. See [route handlers](../../backend/app/main.py) and [repository](../../backend/app/repositories/scan_repository.py) before changing behavior or response shapes.
+All these routes authenticate using a bearer session and scope the initial lookup or query by user. Queue controls return the unchanged scan for terminal jobs or, for prioritization, a URL that is not queued. See [route handlers](../../backend/app/api/scans.py) and [repository](../../backend/app/repositories/scan_repository.py) before changing behavior or response shapes.
 
 ## Debugging and safe changes
 

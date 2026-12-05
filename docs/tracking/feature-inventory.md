@@ -44,7 +44,7 @@ AccessAudit scans a webpage, detects accessibility (WCAG) problems with a mix of
 | Custom/axe deduplication | Implemented | `axe_scanner.py` (`merge_issues`) | Overlapping rules keep the custom issue (line/column) and absorb axe WCAG tags; `source` becomes `both` |
 | Severity classification | Implemented (3 levels) | `axe_scanner.py`, `page_scanner.py` | axe critical/serious → `high`, moderate → `medium`, minor → `low`; the 4-level design vocabulary collapses at storage |
 | Accessibility score | Implemented | `repositories/scan_repository.py` (`calculate_scan_score`) | `100 − (12·high + 4·medium + 1·low) / max(pages,1)`, clamped 0–100 |
-| Issue locator guidance | Implemented | `page_scanner.py`, `frontend/src/lib/saved-scans.ts` (`buildFinderHint`) | Affected page URL, DOM path (`:nth-of-type`), line/column, source snippet, text preview, search hint |
+| Issue locator guidance | Implemented | `page_scanner.py`, `frontend/src/lib/saved-scans/issues.ts` (`buildFinderHint`) | Affected page URL, DOM path (`:nth-of-type`), line/column, source snippet, text preview, search hint |
 | Contextual screenshots | Implemented (single-page) | `page_scanner.py` (`_attach_issue_screenshots`) | Element-clipped JPEG; Cloudinary upload with inline data-URL fallback; captured only for synchronous single-page scans |
 | JS-rendered demo page | Implemented | `main.py` `GET /test/page-js-rendered` | Static HTML is clean; JavaScript injects violations — proves rendering is active |
 | Deliberately broken demo page | Implemented | `main.py` `GET /test/page-bad` | Exercises most custom + axe rules for demos and smoke tests |

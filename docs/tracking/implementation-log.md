@@ -1,5 +1,11 @@
 # Implementation Log
 
+## 2026-12-04 - Saved scans and local MCP verification
+
+Reports use the recorded scan state, scanned pages and saved WCAG setting. Legacy scans without a recorded setting display "Not recorded". The Issues page opens a linked scan outside the most recent 50 and can sort individual findings by the number of distinct pages with the same rule. Focused tests cover the report mapper, issue hook and scan repository.
+
+An official MCP client initialized against the local Next.js route, listed the three tools and called each against FastAPI with a synthetic SQLite scan. The same endpoint returned 401 with no token and 403 for an unlinked test identity.
+
 ## Documentation Rule
 
 Update this file every time a meaningful feature or milestone is completed.
@@ -3322,3 +3328,14 @@ Optionally make the poll interval adaptive for very long scans and consider a se
 - current suites: **201 backend pytest tests** (collection re-checked), **42 frontend Vitest tests**, **8 Playwright E2E tests**; migration `9848b576f075` single head
 - docs cross-checked against code at the current working tree (`a2bc609` + uncommitted perf changes); `git status` for this entry shows only the checklist, this log, the architecture document and the root README
 
+
+
+## 2026-11-16 - Codebase responsibility refactor
+
+**What:** Grouped backend endpoints under `app/api/`, scanner internals under `services/scanning/`, and scan history, queue and issue persistence in focused repositories. Shared the worker/background queue callbacks. Split frontend saved-scan types/API/mapping into `lib/saved-scans/` and extracted polling, progress and Issues state. Updated callers, test patches, benchmark hooks and current documentation.
+
+**Why:** Make feature ownership and execution flow easy to find while retaining the existing frameworks, public contracts, transactions, UI and behavior. Historical entries above retain the paths that existed at their dates. Current paths and extension rules are in [code organization](../architecture/code-organization.md).
+
+**How verified:** Backend: 234 tests passed. Frontend: 132 tests passed. TypeScript and production build passed. Chromium E2E: 16 passed. Real local scanner checks exercised rendered JavaScript, forced HTML fallback with axe/screenshots and a five-page rendered crawl. Full OpenAPI comparison was identical across 27 documented paths; 137 moved Python functions/classes matched their original syntax trees; 52 backend modules had no local import cycle. Independent review found no actionable regression. The axe checksum test now ignores checkout line-ending conversion while retaining its original expected content hash.
+
+**Limits:** No live PostgreSQL/worker deployment, migration, production OAuth, external AI or Cloudinary integration was exercised. Existing functional/security audit findings remain open. Environment files were not opened; build/E2E used synthetic settings and intercepted environment-file reads, and Vitest disabled environment-file loading. Temporary verification files were removed. No commit, push or deployment. See [verification details](../audits/refactoring-changelog.md).

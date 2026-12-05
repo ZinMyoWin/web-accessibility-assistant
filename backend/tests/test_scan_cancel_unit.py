@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app import scan_worker
-from app.main import run_multi_page_scan_job
+from app.services.scan_jobs import run_multi_page_scan_job
 from app.models.auth import User
 from app.models.scan import ScanIssueRecord, ScanRun
 from app.repositories import scan_repository
@@ -349,18 +349,18 @@ def test_background_multi_page_job_marks_cancelled(monkeypatch):
     fake_db = SimpleNamespace(close=lambda: None)
     captured: dict[str, object] = {}
 
-    monkeypatch.setattr("app.main.get_session_factory", lambda: (lambda: fake_db))
+    monkeypatch.setattr("app.services.scan_jobs.get_session_factory", lambda: (lambda: fake_db))
 
     def fake_scan_page(*_args, **_kwargs):
         raise ScanCancelled()
 
-    monkeypatch.setattr("app.main.scan_page", fake_scan_page)
+    monkeypatch.setattr("app.services.scan_jobs.scan_page", fake_scan_page)
     monkeypatch.setattr(
-        "app.main.mark_scan_cancelled",
+        "app.services.scan_jobs.mark_scan_cancelled",
         lambda _db, sid: captured.setdefault("cancelled", sid),
     )
     monkeypatch.setattr(
-        "app.main.complete_running_scan",
+        "app.services.scan_jobs.complete_running_scan",
         lambda *_args, **_kwargs: pytest.fail("cancelled scans must not complete"),
     )
 

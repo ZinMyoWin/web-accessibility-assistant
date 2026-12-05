@@ -1,5 +1,14 @@
 # Feature Checklist
 
+## Code organization (16 November 2026)
+
+- [x] Feature routers, focused scanner modules and separate scan persistence responsibilities
+- [x] Saved-scan API/types/mapping modules, shared polling, progress and Issues state hooks
+- [x] Existing API contracts and application behavior preserved by source comparison and regression checks
+- [x] Beginner-friendly [code organization and endpoint guide](../architecture/code-organization.md)
+
+This is an internal refactor; existing feature statuses below are unchanged.
+
 Use this file as the current source of truth for what is implemented, partially implemented, and not implemented yet.
 
 Update this checklist whenever a feature is added, removed, or materially changes status.

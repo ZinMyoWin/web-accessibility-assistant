@@ -8,6 +8,8 @@ axe-core.
 
 from __future__ import annotations
 
+from app.services.scanning import screenshots
+
 import hashlib
 import json
 import logging
@@ -479,11 +481,11 @@ def test_rendered_demo_content_detects_injected_violations(monkeypatch):
 
 def test_screenshot_cap_limits_unique_captures(monkeypatch):
     monkeypatch.setenv("SCAN_MAX_SCREENSHOTS", "10")
-    monkeypatch.setattr(page_scanner, "_store_screenshot", lambda *_a: "stored")
+    monkeypatch.setattr(screenshots, "_store_screenshot", lambda *_a: "stored")
     issues = [_screenshot_issue(f"body > img:nth-of-type({index})") for index in range(15)]
     page = _ScreenshotPage()
 
-    page_scanner._attach_issue_screenshots(page, issues)
+    screenshots._attach_issue_screenshots(page, issues)
 
     assert page.screenshot_calls == 10
     captured = [issue for issue in issues if issue.screenshot_data_url]
@@ -493,7 +495,7 @@ def test_screenshot_cap_limits_unique_captures(monkeypatch):
 
 def test_screenshot_cap_counts_shared_viewport_fallback_once(monkeypatch):
     monkeypatch.setenv("SCAN_MAX_SCREENSHOTS", "2")
-    monkeypatch.setattr(page_scanner, "_store_screenshot", lambda *_a: "stored")
+    monkeypatch.setattr(screenshots, "_store_screenshot", lambda *_a: "stored")
     issues = [
         _screenshot_issue("body > img:nth-of-type(1)"),
         _screenshot_issue("body > img:nth-of-type(2)"),
@@ -502,7 +504,7 @@ def test_screenshot_cap_counts_shared_viewport_fallback_once(monkeypatch):
     ]
     page = _ScreenshotPage()
 
-    page_scanner._attach_issue_screenshots(page, issues)
+    screenshots._attach_issue_screenshots(page, issues)
 
     # The shared viewport fallback counts as one capture, so the third key is
     # over the cap and both fallback issues stay screenshot-less.
@@ -518,7 +520,7 @@ def test_screenshot_cap_zero_disables_captures(monkeypatch):
     page = _ScreenshotPage()
     issues = [_screenshot_issue("body > img:nth-of-type(1)")]
 
-    page_scanner._attach_issue_screenshots(page, issues)
+    screenshots._attach_issue_screenshots(page, issues)
 
     assert page.screenshot_calls == 0
     assert issues[0].screenshot_data_url is None
@@ -532,7 +534,8 @@ def test_screenshot_cap_zero_disables_captures(monkeypatch):
 def test_vendored_axe_asset_matches_recorded_checksum():
     asset_path = axe_scanner.AXE_ASSET_PATH
     assert asset_path.exists(), "vendored axe-core asset is missing"
-    payload = asset_path.read_bytes()
+    # Git may check out text with CRLF on Windows; pin the same script content.
+    payload = asset_path.read_bytes().replace(b"\r\n", b"\n")
 
     assert len(payload) == AXE_ASSET_SIZE
     assert hashlib.sha256(payload).hexdigest() == AXE_ASSET_SHA256

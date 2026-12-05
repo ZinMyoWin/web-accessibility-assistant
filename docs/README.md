@@ -4,6 +4,8 @@ This folder contains deeper project documentation. Start with the root `README.m
 
 ## Where To Read
 
+- [Code organization: what, why and how](architecture/code-organization.md): current folder/endpoint owners, a real request walkthrough and extension rules.
+
 - [Module inventory](module-inventory.md): map of the frontend, backend, infrastructure and their dependencies.
 - [File inventory](file-inventory.md): searchable working-tree path index and explicit exclusions.
 - [Frontend pages and workflows](modules/frontend-workflows.md) and [shared frontend and MCP](modules/frontend-shared-and-mcp.md): UI flows, shared helpers and the remote interface.

@@ -1,3 +1,4 @@
+from app.services.scanning import screenshots
 from app.schemas.scan import ScanIssue
 from app.services import page_scanner
 from app.services.page_scanner import PageScanResult, ParsedPageData, ScanOptions
@@ -244,7 +245,7 @@ def test_attach_issue_screenshots_dedupes_captures_and_uploads(monkeypatch):
         stored.append(image_bytes)
         return f"stored-{len(stored)}"
 
-    monkeypatch.setattr(page_scanner, "_store_screenshot", fake_store)
+    monkeypatch.setattr(screenshots, "_store_screenshot", fake_store)
 
     page = _FakeShotPage()
     issues = [
@@ -254,7 +255,7 @@ def test_attach_issue_screenshots_dedupes_captures_and_uploads(monkeypatch):
         _screenshot_issue(None),
     ]
 
-    page_scanner._attach_issue_screenshots(page, issues)
+    screenshots._attach_issue_screenshots(page, issues)
 
     assert page.screenshot_calls == 2
     assert len(stored) == 2
@@ -289,7 +290,7 @@ def test_publish_queue_state_includes_cumulative_page_issues():
 def test_store_screenshot_uses_data_url_without_cloudinary(monkeypatch):
     monkeypatch.delenv("CLOUDINARY_URL", raising=False)
 
-    stored_value = page_scanner._store_screenshot(b"image-bytes", "image/jpeg")
+    stored_value = screenshots._store_screenshot(b"image-bytes", "image/jpeg")
 
     assert stored_value == "data:image/jpeg;base64,aW1hZ2UtYnl0ZXM="
 
@@ -297,12 +298,12 @@ def test_store_screenshot_uses_data_url_without_cloudinary(monkeypatch):
 def test_store_screenshot_uploads_to_cloudinary_when_configured(monkeypatch):
     monkeypatch.setenv("CLOUDINARY_URL", "cloudinary://key:secret@example")
     monkeypatch.setattr(
-        page_scanner,
+        screenshots,
         "_upload_screenshot_to_cloudinary",
         lambda image_bytes, mime_type: "https://res.cloudinary.com/example/image/upload/demo.jpg",
     )
 
-    stored_value = page_scanner._store_screenshot(b"image-bytes", "image/jpeg")
+    stored_value = screenshots._store_screenshot(b"image-bytes", "image/jpeg")
 
     assert stored_value == "https://res.cloudinary.com/example/image/upload/demo.jpg"
 
@@ -310,9 +311,9 @@ def test_store_screenshot_uploads_to_cloudinary_when_configured(monkeypatch):
 def test_store_screenshot_omits_value_when_cloudinary_upload_fails(monkeypatch):
     monkeypatch.setenv("CLOUDINARY_URL", "cloudinary://key:secret@example")
     monkeypatch.delenv("CLOUDINARY_SCREENSHOT_FALLBACK", raising=False)
-    monkeypatch.setattr(page_scanner, "_upload_screenshot_to_cloudinary", lambda *_args: None)
+    monkeypatch.setattr(screenshots, "_upload_screenshot_to_cloudinary", lambda *_args: None)
 
-    stored_value = page_scanner._store_screenshot(b"image-bytes", "image/jpeg")
+    stored_value = screenshots._store_screenshot(b"image-bytes", "image/jpeg")
 
     assert stored_value is None
 
@@ -320,8 +321,8 @@ def test_store_screenshot_omits_value_when_cloudinary_upload_fails(monkeypatch):
 def test_store_screenshot_can_fallback_to_data_url_when_cloudinary_upload_fails(monkeypatch):
     monkeypatch.setenv("CLOUDINARY_URL", "cloudinary://key:secret@example")
     monkeypatch.setenv("CLOUDINARY_SCREENSHOT_FALLBACK", "data_url")
-    monkeypatch.setattr(page_scanner, "_upload_screenshot_to_cloudinary", lambda *_args: None)
+    monkeypatch.setattr(screenshots, "_upload_screenshot_to_cloudinary", lambda *_args: None)
 
-    stored_value = page_scanner._store_screenshot(b"image-bytes", "image/jpeg")
+    stored_value = screenshots._store_screenshot(b"image-bytes", "image/jpeg")
 
     assert stored_value == "data:image/jpeg;base64,aW1hZ2UtYnl0ZXM="

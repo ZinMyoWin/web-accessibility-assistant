@@ -45,7 +45,7 @@ export function IssueFilterBar({ searchQuery, onSearchChange, pageFilter, onPage
       </Select>
       <Select value={sortBy} onValueChange={(value) => onSortChange(value as IssueFilterBarProps["sortBy"])}>
         <SelectTrigger aria-label="Sort issues" className="h-10 min-w-0 w-full bg-card text-sm"><SelectValue /></SelectTrigger>
-        <SelectContent><SelectItem value="severity">Sort: severity</SelectItem><SelectItem value="frequency">Sort: frequency</SelectItem><SelectItem value="category">Sort: category</SelectItem></SelectContent>
+        <SelectContent><SelectItem value="severity">Sort: severity</SelectItem><SelectItem value="frequency">Sort: pages affected by rule</SelectItem><SelectItem value="category">Sort: category</SelectItem></SelectContent>
       </Select>
     </div>
   </div>

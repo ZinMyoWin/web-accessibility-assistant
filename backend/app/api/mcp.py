@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+
 import logging
 from typing import Literal
 from uuid import UUID
@@ -7,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
+
 
 from app.db import get_db_session
 from app.models.mcp import McpAccountLink

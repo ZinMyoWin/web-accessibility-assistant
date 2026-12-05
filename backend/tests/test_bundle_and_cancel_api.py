@@ -121,7 +121,7 @@ def _save_suggestion(session, scan_run):
 def api(monkeypatch):
     session = _build_session()
     user = _create_user(session)
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, _token: user)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, _token: user)
     app.dependency_overrides[get_db_session] = lambda: session
     try:
         yield TestClient(app), session, user

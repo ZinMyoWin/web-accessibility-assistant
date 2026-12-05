@@ -1,6 +1,8 @@
 # Scan repository function reference
 
-This page explains [scan_repository.py](../../backend/app/repositories/scan_repository.py), the persistence boundary used by the [scan API](../../backend/app/main.py) and [worker](../../backend/app/scan_worker.py). Read [Backend scanning](backend-scanning.md) for the user-facing flow and [scanner and worker functions](backend-scan-functions.md) for execution details. The function names below reflect the current checkout, not a guarantee that its database or services are deployed at the same revision.
+**Current owners:** [job lifecycle](../../backend/app/repositories/scan_repository.py), [history and response mapping](../../backend/app/repositories/scan_history_repository.py), [progress/queue edits](../../backend/app/repositories/scan_queue_repository.py), [issue rows](../../backend/app/repositories/scan_issue_repository.py), [persisted URL identity](../../backend/app/utils/scan_urls.py). The original repository entry point re-exports moved functions, so existing callers still work. The transaction descriptions below still apply.
+
+This page explains [scan_repository.py](../../backend/app/repositories/scan_repository.py), the persistence boundary used by the [scan API](../../backend/app/api/scans.py) and [worker](../../backend/app/scan_worker.py). Read [Backend scanning](backend-scanning.md) for the user-facing flow and [scanner and worker functions](backend-scan-functions.md) for execution details. The function names below reflect the current checkout, not a guarantee that its database or services are deployed at the same revision.
 
 ## What it stores and how calls are made
 

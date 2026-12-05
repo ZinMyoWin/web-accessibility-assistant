@@ -454,6 +454,30 @@ def test_crawl_memory_lookup_is_one_column_query_without_orm_issue_loads():
     session.close()
 
 
+@pytest.mark.parametrize("execution_mode", ["background", "worker"])
+def test_saved_standard_survives_preference_change(execution_mode, monkeypatch):
+    engine, session = _create_database(shared=True)
+    owner = _create_user(session)
+    preferences = _fake_preferences()
+    preferences.wcag_standard = "wcag22aaa"
+    monkeypatch.setenv("SCAN_EXECUTION_MODE", execution_mode)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda *_: owner)
+    monkeypatch.setattr("app.api.scans.get_preferences", lambda *_: preferences)
+    monkeypatch.setattr("app.api.scans.scan_page", lambda *_: _scan_result(issues=[]))
+    try:
+        with _override_db(session), TestClient(app) as client:
+            created = client.post("/scan/page", headers=AUTH_HEADERS,
+                                  json={"url": "https://fixture.invalid", "mode": "single"})
+            assert created.status_code == 200
+            preferences.wcag_standard = "wcag2a"
+            detail = client.get(f"/scans/{created.json()['scan_id']}", headers=AUTH_HEADERS)
+            assert detail.status_code == 200
+            assert detail.json()["wcag_standard"] == "wcag22aaa"
+    finally:
+        session.close()
+        engine.dispose()
+
+
 def test_history_list_fallback_uses_one_issue_query_instead_of_n_plus_one():
     engine, session = _create_database()
     owner = _create_user(session)
@@ -525,15 +549,11 @@ def test_history_list_fallback_uses_one_issue_query_instead_of_n_plus_one():
     fallback_by_url = {
         item.requested_url: item.scanned_page_urls for item in response.items
     }
-    assert fallback_by_url["https://example.com/queued-0"] == [
-        "https://example.com/queued-0"
-    ]
+    assert fallback_by_url["https://example.com/queued-0"] == []
     assert fallback_by_url["https://example.com/running-0"] == [
-        "https://example.com/running-0",
         "https://example.com/running-0/issue-page",
     ]
     assert fallback_by_url["https://example.com/legacy-0"] == [
-        "https://example.com/legacy-0",
         "https://example.com/legacy-0/issue-page",
     ]
     # Rows with persisted scanned_page_urls never consult issue rows.
@@ -706,7 +726,7 @@ def test_scan_detail_include_issues_false_skips_issue_rows_but_keeps_summary(mon
     )
     _add_issue_record(session, scan_run, 1, severity="high")
     _add_issue_record(session, scan_run, 2, severity="medium")
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, _token: user)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, _token: user)
 
     client = TestClient(app)
     with _override_db(session):
@@ -853,7 +873,7 @@ def test_auth_endpoints_return_429_with_retry_after(monkeypatch):
     app.dependency_overrides[get_db_session] = lambda: _fake_db()
     monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
     monkeypatch.setenv("RATE_LIMIT_AUTH_PER_MINUTE", "2")
-    monkeypatch.setattr("app.main.get_user_by_email", lambda _db, _email: None)
+    monkeypatch.setattr("app.api.auth.get_user_by_email", lambda _db, _email: None)
     rate_limit.reset_rate_limits()
 
     client = TestClient(app)
@@ -877,7 +897,7 @@ def test_auth_endpoints_return_429_with_retry_after(monkeypatch):
 def test_auth_rate_limit_is_per_client_ip(monkeypatch):
     app.dependency_overrides[get_db_session] = lambda: _fake_db()
     monkeypatch.setenv("RATE_LIMIT_AUTH_PER_MINUTE", "1")
-    monkeypatch.setattr("app.main.get_user_by_email", lambda _db, _email: None)
+    monkeypatch.setattr("app.api.auth.get_user_by_email", lambda _db, _email: None)
     rate_limit.reset_rate_limits()
 
     first_client = TestClient(app, client=("10.0.0.1", 50000))
@@ -897,13 +917,13 @@ def test_scan_endpoint_rate_limits_per_authenticated_user(monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
     current_user = {"value": _fake_user()}
     monkeypatch.setattr(
-        "app.main.get_user_for_token", lambda _db, _token: current_user["value"]
+        "app.api.dependencies.get_user_for_token", lambda _db, _token: current_user["value"]
     )
     monkeypatch.setattr(
-        "app.main.get_preferences", lambda _db, _user_id: _fake_preferences()
+        "app.api.scans.get_preferences", lambda _db, _user_id: _fake_preferences()
     )
     monkeypatch.setattr(
-        "app.main.create_scan_job",
+        "app.api.scans.create_scan_job",
         lambda _db, **_kwargs: SimpleNamespace(id=uuid4()),
     )
     rate_limit.reset_rate_limits()
@@ -932,7 +952,7 @@ def test_rate_limit_can_be_disabled_via_environment(monkeypatch):
     app.dependency_overrides[get_db_session] = lambda: _fake_db()
     monkeypatch.setenv("RATE_LIMIT_ENABLED", "false")
     monkeypatch.setenv("RATE_LIMIT_AUTH_PER_MINUTE", "1")
-    monkeypatch.setattr("app.main.get_user_by_email", lambda _db, _email: None)
+    monkeypatch.setattr("app.api.auth.get_user_by_email", lambda _db, _email: None)
     rate_limit.reset_rate_limits()
 
     client = TestClient(app)

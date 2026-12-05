@@ -16,18 +16,15 @@ from app.models.scan import ScanRun
 from app.repositories.scan_repository import (
     claim_next_queued_scan,
     complete_running_scan,
-    get_scan_queue_state,
     is_scan_cancel_requested,
     mark_scan_cancelled,
     recover_stale_running_scans,
     retry_or_fail_running_scan,
-    update_scan_progress,
 )
 from app.services.axe_scanner import warm_axe_cache
+from app.services.scan_jobs import _build_queue_control
 from app.services.page_scanner import (
     BrowserSession,
-    CrawlQueueControl,
-    CrawlQueueState,
     ScanCancelled,
     ScanError,
     ScanOptions,
@@ -248,30 +245,6 @@ def _fail_scan(db: Session, scan_id: UUID, message: str) -> None:
     else:
         logger.info("failed scan job %s", scan_id)
 
-
-def _build_queue_control(db: Session, scan_id: UUID) -> CrawlQueueControl:
-    def publish(state: CrawlQueueState) -> None:
-        update_scan_progress(
-            db,
-            scan_id,
-            current_page_url=state.current_page_url,
-            queued_page_urls=state.queued_page_urls,
-            scanned_page_urls=state.scanned_page_urls,
-            skipped_page_urls=state.skipped_page_urls,
-            issues=list(state.issues),
-        )
-
-    def refresh() -> tuple[list[str], set[str]]:
-        return get_scan_queue_state(db, scan_id)
-
-    def should_cancel() -> bool:
-        return is_scan_cancel_requested(db, scan_id)
-
-    return CrawlQueueControl(
-        publish=publish,
-        refresh=refresh,
-        should_cancel=should_cancel,
-    )
 
 
 def _scan_options_from_payload(payload: dict[str, object]) -> ScanOptions:

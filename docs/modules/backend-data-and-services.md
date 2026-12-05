@@ -4,7 +4,7 @@ This guide explains the backend foundations used by scanning. Read [Backend scan
 
 ## What is here and why
 
-[FastAPI's entry point](../../backend/app/main.py) defines most application routes and mounts the [internal MCP router](../../backend/app/mcp_routes.py). Pydantic schemas validate request bodies and shape responses. Repositories use SQLAlchemy to read and write model objects. Services contain operations such as password hashing, AI requests and scan analysis. These are practical boundaries in this repository: several route handlers still orchestrate more than one repository or service directly.
+[FastAPI's entry point](../../backend/app/main.py) registers [feature routers](../../backend/app/api/) and mounts the [internal MCP router](../../backend/app/api/mcp.py). Pydantic schemas validate request bodies and shape responses. Repositories use SQLAlchemy to read and write model objects. Services contain operations such as password hashing, AI requests and scan analysis. These are practical boundaries in this repository: several route handlers still orchestrate more than one repository or service directly.
 
 ```mermaid
 flowchart LR
@@ -35,7 +35,7 @@ Database structure changes are represented by the [Alembic migration directory](
 
 ## Authentication and session flow
 
-The routes and error handling are in [main.py](../../backend/app/main.py), input validation in [auth schemas](../../backend/app/schemas/auth.py), persistence in [auth repository](../../backend/app/repositories/auth_repository.py), and cryptographic helpers in [auth service](../../backend/app/services/auth_service.py).
+The routes and error handling are in [api/auth.py](../../backend/app/api/auth.py), input validation in [auth schemas](../../backend/app/schemas/auth.py), persistence in [auth repository](../../backend/app/repositories/auth_repository.py), and cryptographic helpers in [auth service](../../backend/app/services/auth_service.py).
 
 1. `POST /auth/signup` validates name, email and password, applies the auth rate limit, checks for an existing normalized email, hashes the password, creates a user, then creates a session. A duplicate found by the preliminary lookup returns 409. Because creation and session creation commit separately, failure after user creation can leave an account without the requested session.
 2. `POST /auth/login` normalizes the email, looks up the user and checks the stored password hash. Invalid credentials return the same 401 message. A successful login creates a session and returns the token and user details.
@@ -70,7 +70,7 @@ Generation returns an existing suggestion when present and `force` is false. Oth
 
 ## MCP internal bridge
 
-The MCP integration's public-facing frontend and OAuth setup are described in the existing [integration guide](../guides/mcp-integration.md). The backend portion is [mcp_routes.py](../../backend/app/mcp_routes.py). It is an internal bridge, not by itself the frontend's public MCP protocol endpoint.
+The MCP integration's public-facing frontend and OAuth setup are described in the existing [integration guide](../guides/mcp-integration.md). The backend portion is [api/mcp.py](../../backend/app/api/mcp.py). It is an internal bridge, not by itself the frontend's public MCP protocol endpoint.
 
 * `POST /mcp/link` requires an application bearer session and a short-lived signed delegation assertion. It inserts a link for the asserted issuer/subject, or returns 409 if that identity already belongs to a different user. `DELETE /mcp/link` uses the application session and removes that user's links.
 * `GET /mcp/identity`, `/mcp/scans`, `/mcp/scans/{id}` and `/mcp/scans/{id}/issues` validate the assertion and resolve the linked application user. Unknown links return 403. Scan queries are scoped to that user and use bounded limit/offset values; a scan belonging to another user returns 404. Returned issue fields are selected and bounded by the [MCP repository](../../backend/app/repositories/mcp_repository.py).

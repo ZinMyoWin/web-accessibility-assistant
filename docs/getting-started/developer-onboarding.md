@@ -10,7 +10,7 @@ AccessAudit scans a website for accessibility issues, stores results, and lets a
 
 1. Read the [project README](../../README.md) for the overall stack and the current configuration reference, then the [system architecture](../architecture/system-architecture.md).
 2. Open the [dashboard page](../../frontend/src/app/(dashboard)/dashboard/page.tsx) and follow its scan interactions into [useDashboardScan](../../frontend/src/hooks/useDashboardScan.ts). Read [the API helpers](../../frontend/src/lib/api.ts) when a request is made.
-3. Find the corresponding route in [the FastAPI entry point](../../backend/app/main.py). Follow its repository and service calls instead of assuming the route itself performs every step.
+3. Find the corresponding route in [the matching feature router](../../backend/app/api/). Follow its repository and service calls instead of assuming the route itself performs every step.
 4. Follow queued execution into [the worker](../../backend/app/scan_worker.py), [the scanner](../../backend/app/services/page_scanner.py), and [the scan repository](../../backend/app/repositories/scan_repository.py). The [scan models](../../backend/app/models/scan.py) describe stored state.
 5. Review the relevant tests and [testing and operations guide](../engineering/testing-and-operations.md) before changing a workflow. The [MCP guide](../guides/mcp-integration.md) covers the optional remote integration.
 
@@ -43,7 +43,7 @@ npm run dev
 .\venv\Scripts\python.exe -m app.scan_worker
 ```
 
-In worker mode the API queues scans; without a running worker they can remain queued. The code falls back to background execution when worker mode is not selected; multi-page scans are still handled asynchronously. See [scan route and execution-mode selection](../../backend/app/main.py) and [worker implementation](../../backend/app/scan_worker.py) for the details.
+In worker mode the API queues scans; without a running worker they can remain queued. The code falls back to background execution when worker mode is not selected; multi-page scans are still handled asynchronously. See [scan route](../../backend/app/api/scans.py), [execution-mode selection](../../backend/app/config.py) and [worker implementation](../../backend/app/scan_worker.py) for the details.
 
 Alternatively, use [the production-style Compose file](../../docker-compose.yml) or [the development Compose file](../../docker-compose.dev.yml). Both define the database, backend, worker and frontend. Backend startup runs migrations before Uvicorn via [start.sh](../../backend/start.sh); verify the target database and back it up as appropriate before starting. The [operations guide](../engineering/testing-and-operations.md#deployment-and-configuration-caveats) explains current configuration limitations before exposing a stack outside a trusted local environment.
 

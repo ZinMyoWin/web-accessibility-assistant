@@ -6,6 +6,7 @@ from app.schemas.scan import ScanIssue, ScanSummary
 class SavedScanListItem(BaseModel):
     id: str
     url: str
+    wcag_standard: str | None = None
     requested_url: str
     final_url: str | None = None
     status: str

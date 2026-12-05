@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 from app import scan_worker
+from app.services import scan_jobs
 from app.schemas.scan import ScanIssue
 from app.services.page_scanner import CrawlQueueState
 
@@ -17,7 +18,7 @@ def test_worker_queue_control_publishes_partial_issues(monkeypatch):
     def fake_update_scan_progress(db, scan_id, **kwargs):
         captured.update(kwargs)
 
-    monkeypatch.setattr(scan_worker, "update_scan_progress", fake_update_scan_progress)
+    monkeypatch.setattr(scan_jobs, "update_scan_progress", fake_update_scan_progress)
 
     issue = ScanIssue(
         rule_id="image-alt",

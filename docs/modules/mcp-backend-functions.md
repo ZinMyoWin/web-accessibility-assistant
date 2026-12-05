@@ -22,7 +22,7 @@ sequenceDiagram
   Next-->>Client: MCP response
 ```
 
-Linking is a separate operation: it needs both a signed-in application session and a valid external identity. The frontend sends the app bearer token and the internal assertion to the backend. Unlinking removes links for the application user. See [link.ts](../../frontend/src/lib/mcp/link.ts) and [mcp_routes.py](../../backend/app/mcp_routes.py).
+Linking is a separate operation: it needs both a signed-in application session and a valid external identity. The frontend sends the app bearer token and the internal assertion to the backend. Unlinking removes links for the application user. See [link.ts](../../frontend/src/lib/mcp/link.ts) and [api/mcp.py](../../backend/app/api/mcp.py).
 
 ## Assertion and identity functions
 
@@ -32,12 +32,12 @@ Linking is a separate operation: it needs both a signed-in application session a
 | `createDelegation(identity, config)` | The same file signs an HS256 internal assertion with the external subject and issuer, intended backend audience, scope and a maximum 60-second lifetime bounded by the external token expiry. It returns a token string; it does not write the database. |
 | `verify_mcp_assertion(token)` | [Backend mcp_auth.py](../../backend/app/services/mcp_auth.py) checks configuration, token format, HMAC signature, header, issuer, audience, scope, external issuer, subject and timestamp constraints. It returns claims; missing configuration returns 503 and invalid assertions return 401. It does not look up the local user. |
 | `mcp_identity_key(claims)` | Hashes a compact JSON pair of external issuer and subject to derive a stable link key. Called for link creation and lookup; not an authorization decision on its own. |
-| `_bearer`, `_app_user` | [Routes](../../backend/app/mcp_routes.py) extract a bearer token; `_app_user` resolves an ordinary backend session to a user or returns 401. They are used when managing links. |
+| `_bearer`, `_app_user` | [Routes](../../backend/app/api/mcp.py) extract a bearer token; `_app_user` resolves an ordinary backend session to a user or returns 401. They are used when managing links. |
 | `_mcp_user` | FastAPI dependency verifies the internal assertion, selects a link matching the key, issuer and subject, applies the MCP rate limit, and returns the local user UUID. A missing link gives 403. The rate limit operation commits a counter. Each protected read uses this dependency. |
 
 ## Routes and storage
 
-All routes below are mounted under `/mcp` in [mcp_routes.py](../../backend/app/mcp_routes.py). They are an internal bridge used by the frontend; the external MCP endpoint has its own validation and protocol handling.
+All routes below are mounted under `/mcp` in [api/mcp.py](../../backend/app/api/mcp.py). They are an internal bridge used by the frontend; the external MCP endpoint has its own validation and protocol handling.
 
 | Route and function | Inputs, output, database effects and errors |
 | --- | --- |

@@ -20,7 +20,7 @@ export function ScoreRing({ score, size = 136 }: ScoreRingProps) {
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center">
             <span className="text-[32px] font-semibold text-muted-foreground">-</span>
-            <span className="text-xs text-muted-foreground">score pending</span>
+            <span className="text-xs text-muted-foreground">score unavailable</span>
           </div>
         </div>
         <span className="mt-3 text-xs font-medium text-muted-foreground">

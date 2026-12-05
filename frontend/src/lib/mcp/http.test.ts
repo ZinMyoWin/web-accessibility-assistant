@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from "jose"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { handleMcpRequest } from "./http"
+import { POST as handleMcpRequest } from "@/app/api/mcp/route"
 
 const resourceUrl = "https://audit.example.com/api/mcp"
 const issuer = "https://identity.example.com/"

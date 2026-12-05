@@ -356,7 +356,7 @@ Keep the current separation:
 | `frontend/src/lib/mcp/config.ts`, `auth.ts`, `http.ts` | Configuration, OAuth validation, origin/resource guards, transport |
 | `frontend/src/lib/mcp/server.ts` | Tool/resource/prompt registration and safe tool results |
 | `frontend/src/lib/mcp/backend.ts` | Fixed backend methods, schemas, response bounds, deadlines |
-| `backend/app/mcp_routes.py` | Internal bridge authentication and account link endpoints |
+| `backend/app/api/mcp.py` | Internal bridge authentication and account link endpoints |
 | `backend/app/services/mcp_auth.py` | Dedicated internal assertion verification |
 | `backend/app/repositories/mcp_repository.py` | Shared rate accounting and bounded ownership-scoped queries |
 | `backend/app/models/mcp.py` | Persistent links and shared counters |

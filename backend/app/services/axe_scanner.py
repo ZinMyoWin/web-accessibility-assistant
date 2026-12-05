@@ -107,6 +107,11 @@ def _parse_wcag_standard(wcag_standard: str) -> tuple[str, str] | None:
     return match.group(1), match.group(2)
 
 
+def effective_wcag_standard(value: str) -> str:
+    parsed = _parse_wcag_standard(value)
+    return f"wcag{parsed[0]}{parsed[1]}" if parsed else DEFAULT_WCAG_STANDARD
+
+
 def build_axe_tag_values(
     wcag_standard: str = DEFAULT_WCAG_STANDARD,
     include_best_practices: bool = True,

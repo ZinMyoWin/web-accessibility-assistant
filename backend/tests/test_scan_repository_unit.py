@@ -72,6 +72,22 @@ def test_calculate_scan_score_is_weighted_and_bounded():
     assert scan_repository.calculate_scan_score(heavy_result) == 0
 
 
+def test_sync_scans_persist_the_effective_standard_and_zero_page_score():
+    now = datetime.now(UTC)
+    with _session() as session:
+        args = dict(user_id=uuid4(), requested_url="https://fixture.invalid/",
+                    started_at=now, completed_at=now, scan_options={"wcag_standard": "wcag22aaa"})
+        result = ScanPageResponse(url=args["requested_url"], scanned_at=now.isoformat(), pages_scanned=0,
+                                  summary=ScanSummary(total_issues=0, high=0, medium=0, low=0), issues=[])
+        complete = scan_repository.save_completed_scan(session, result=result, **args)
+        failed = scan_repository.save_failed_scan(session, error_message="Fixture failure", **args)
+        for saved in [complete, failed]:
+            detail = scan_repository.to_saved_scan_response(saved)
+            assert detail.wcag_standard == "wcag22aaa"
+            assert detail.score is None
+            assert detail.scanned_page_urls == []
+
+
 def test_remove_queued_scan_page_excludes_url_from_running_scan():
     session = _session()
     scan_run = _scan_run()

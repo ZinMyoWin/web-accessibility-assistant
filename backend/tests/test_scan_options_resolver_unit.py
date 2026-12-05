@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from app import scan_worker
-from app.main import serialize_scan_options
+from app.services.scan_jobs import serialize_scan_options
 from app.schemas.scan import ScanPageRequest
 from app.services import axe_scanner
 from app.services.page_scanner import ScanOptions

@@ -4,6 +4,39 @@ import { mapSavedScanToIssueList, mapSavedScanToReportData } from "@/lib/saved-s
 import { makeSavedScanDetail } from "@/test/saved-scan-fixtures"
 
 describe("mapSavedScanToReportData", () => {
+  it.each([
+    ["queued", "Queued"], ["running", "Running"], ["error", "Scan failed"],
+    ["cancelled", "Scan cancelled"], ["complete", "Not scanned"],
+  ] as const)("shows the state of a %s scan without page evidence", (status, label) => {
+    const scan = makeSavedScanDetail({ status, issues: [], pages_scanned: 0, pages_skipped: 0,
+      scanned_page_urls: [], skipped_page_urls: [], summary: { total_issues: 0, high: 0, medium: 0, low: 0 } })
+    expect(mapSavedScanToReportData(scan)).toMatchObject({
+      meta: { score: null, status: label, wcagLevel: "Not recorded" }, pagesData: [],
+    })
+  })
+
+  it("distinguishes skipped-only scans from scans with no automated findings", () => {
+    const scan = makeSavedScanDetail({ issues: [], summary: { total_issues: 0, high: 0, medium: 0, low: 0 } })
+    expect(mapSavedScanToReportData(scan).meta.status).toBe("No automated findings")
+    const skipped = mapSavedScanToReportData({ ...scan, pages_scanned: 0, scanned_page_urls: [] })
+    expect(skipped.meta).toMatchObject({ status: "All pages skipped", score: null })
+    expect(skipped.pagesData.map((page) => page.status)).toEqual(["skipped"])
+  })
+
+  it("keeps findings with no recorded URL without inventing a scanned page", () => {
+    const scan = makeSavedScanDetail({ scanned_page_urls: [], skipped_page_urls: [] })
+    scan.issues = [{ ...scan.issues[0], page_url: null }]
+    const report = mapSavedScanToReportData(scan)
+    expect(report.pagesData).toHaveLength(1)
+    expect(report.pagesData[0]).toMatchObject({ url: "", status: "unknown", elements: [{ issue: scan.issues[0].message }] })
+  })
+
+  it("uses the saved standard and keeps results from a cancelled scan", () => {
+    const report = mapSavedScanToReportData(makeSavedScanDetail({ status: "cancelled", wcag_standard: "wcag22aaa" }))
+    expect(report.meta).toMatchObject({ score: null, wcagLevel: "WCAG 2.2 AAA", status: "Scan cancelled" })
+    expect(report.pagesData.map((page) => page.status)).toEqual(["issues", "issues", "skipped"])
+  })
+
   it("groups issues by affected page and preserves skipped crawl-memory pages", () => {
     const report = mapSavedScanToReportData(makeSavedScanDetail())
 

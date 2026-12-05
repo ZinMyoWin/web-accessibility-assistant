@@ -23,7 +23,7 @@ AccessAudit lets a signed-in user:
 7. export every grouped repair suggestion for a scan as one markdown patch bundle
 8. cancel a queued or running scan while keeping the partial results already found
 
-Scan execution uses the saved Preferences by default (mode, page limits, crawl depth, WCAG standard, best practices); direct request fields still override them. The scanner combines custom checks in `backend/app/services/page_scanner.py` with axe-core checks in `backend/app/services/axe_scanner.py`. API routes are defined in `backend/app/main.py`.
+Scan execution uses the saved Preferences by default (mode, page limits, crawl depth, WCAG standard, best practices); direct request fields still override them. The scanner combines custom checks in `backend/app/services/scanning/html_checks.py` with axe-core checks in `backend/app/services/axe_scanner.py`. API routes are grouped by feature in `backend/app/api/`; `backend/app/main.py` assembles the app.
 
 ## Tech Stack
 
@@ -61,12 +61,13 @@ web-accessibility-assistant/
 `- README.md
 ```
 
-Why this matters: route handlers live in `backend/app/main.py`; database work usually belongs in `backend/app/repositories/`; scanning logic belongs in `backend/app/services/`; shared frontend API mapping belongs in `frontend/src/lib/`.
+Why this matters: route handlers live in `backend/app/api/`; database work usually belongs in `backend/app/repositories/`; scanning logic belongs in `backend/app/services/`; shared frontend API mapping belongs in `frontend/src/lib/`.
 
 ## Documentation Map
 
 - `docs/README.md`: documentation index and maintenance rules
 - `docs/architecture/system-architecture.md`: architecture, flows, APIs, data model, risks, glossary, open questions
+- [Code organization: what, why and how](docs/architecture/code-organization.md): current folder owners, endpoint map, scan walkthrough and where to add code
 - `docs/architecture/scan-performance-analysis.md`: performance analysis, bottleneck ranking, implemented optimizations, remaining work
 - `docs/architecture/performance-baseline.md`: measured pre-optimization baseline (methodology + results)
 - `docs/architecture/performance-results.md`: measured post-optimization results, functional-equivalence checks and caveats
@@ -291,7 +292,7 @@ Manual smoke flow:
 
 ## Core API Surface
 
-Routes are implemented in `backend/app/main.py`.
+Routes are implemented in `backend/app/api/`. See the [code organization guide](docs/architecture/code-organization.md) for the endpoint-to-file map.
 
 - `GET /` and `GET /health`: service checks
 - `GET /metrics`: Prometheus text metrics (counters/histogram/gauges; 404 when `METRICS_ENABLED=false`)
@@ -331,7 +332,7 @@ cd "D:\Lithan\UOR\Final Year Project\web-accessibility-assistant\backend"
 Backend changes:
 
 - Change request/response fields in `backend/app/schemas/`.
-- Keep route handlers in `backend/app/main.py` thin when possible.
+- Keep route handlers in `backend/app/api/` focused on HTTP handling; use the existing services and repositories for their work.
 - Put database access in `backend/app/repositories/`.
 - Add an Alembic migration when a model changes.
 - Add or update pytest coverage in `backend/tests/`.
@@ -406,4 +407,3 @@ Remaining performance follow-ups (deliberately deferred; see `scan-performance-a
 - `GET /metrics` returns 404: set `METRICS_ENABLED=true` (default) in the backend environment.
 - Scanning a localhost/private page fails with "URL resolves to a private or reserved network address": remove `SCAN_ALLOW_PRIVATE_TARGETS=false` locally (the default allows private targets) and keep it `false` in production.
 - Scan target rejected for credentials/length/scheme: `validate_public_http_url` only accepts http(s) URLs up to 2048 characters without embedded credentials.
-

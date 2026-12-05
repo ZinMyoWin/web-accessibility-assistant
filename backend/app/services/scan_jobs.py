@@ -1,0 +1,110 @@
+"""In-process background scan execution and persistence callbacks."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from uuid import UUID
+from sqlalchemy.orm import Session
+
+from app.db import get_session_factory
+from app.repositories.scan_repository import (
+    complete_running_scan,
+    fail_running_scan,
+    get_scan_queue_state,
+    is_scan_cancel_requested,
+    mark_scan_cancelled,
+    update_scan_progress,
+)
+from app.services.page_scanner import (
+    CrawlQueueControl,
+    CrawlQueueState,
+    ScanCancelled,
+    ScanError,
+    ScanOptions,
+    scan_page,
+)
+
+
+def run_multi_page_scan_job(scan_id: UUID, requested_url: str, options: ScanOptions) -> None:
+    session_factory = get_session_factory()
+    db = session_factory()
+    try:
+        result = scan_page(requested_url, options, _build_queue_control(db, scan_id))
+        result.scan_id = str(scan_id)
+        if is_scan_cancel_requested(db, scan_id):
+            mark_scan_cancelled(db, scan_id)
+            return
+        complete_running_scan(
+            db,
+            scan_id,
+            result=result,
+            completed_at=datetime.fromisoformat(result.scanned_at),
+        )
+    except ScanCancelled:
+        mark_scan_cancelled(db, scan_id)
+    except ValueError as exc:
+        fail_running_scan(
+            db,
+            scan_id,
+            error_message=str(exc),
+            completed_at=datetime.now(UTC),
+        )
+    except ScanError as exc:
+        fail_running_scan(
+            db,
+            scan_id,
+            error_message=exc.message,
+            completed_at=datetime.now(UTC),
+        )
+    except Exception:
+        db.rollback()
+        fail_running_scan(
+            db,
+            scan_id,
+            error_message="Unexpected error while running multi-page scan.",
+            completed_at=datetime.now(UTC),
+        )
+    finally:
+        db.close()
+
+
+def _build_queue_control(db: Session, scan_id: UUID) -> CrawlQueueControl:
+    def publish(state: CrawlQueueState) -> None:
+        update_scan_progress(
+            db,
+            scan_id,
+            current_page_url=state.current_page_url,
+            queued_page_urls=state.queued_page_urls,
+            scanned_page_urls=state.scanned_page_urls,
+            skipped_page_urls=state.skipped_page_urls,
+            issues=list(state.issues),
+        )
+
+    def refresh() -> tuple[list[str], set[str]]:
+        return get_scan_queue_state(db, scan_id)
+
+    def should_cancel() -> bool:
+        return is_scan_cancel_requested(db, scan_id)
+
+    return CrawlQueueControl(
+        publish=publish,
+        refresh=refresh,
+        should_cancel=should_cancel,
+    )
+
+
+def serialize_scan_options(options: ScanOptions) -> dict[str, object]:
+    return {
+        "mode": options.mode,
+        "page_limit": options.page_limit,
+        "crawl_depth": options.crawl_depth,
+        "request_delay_ms": options.request_delay_ms,
+        "page_timeout_ms": options.page_timeout_ms,
+        "ignored_url_patterns": list(options.ignored_url_patterns),
+        "stay_within_domain": options.stay_within_domain,
+        "respect_robots_txt": options.respect_robots_txt,
+        "skip_previously_scanned_pages": options.skip_previously_scanned_pages,
+        "previously_scanned_urls": sorted(options.previously_scanned_urls),
+        "wcag_standard": options.wcag_standard,
+        "include_best_practices": options.include_best_practices,
+    }

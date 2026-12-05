@@ -1,5 +1,7 @@
 # Module inventory and reading guide
 
+**16 November 2026:** The [code organization guide](architecture/code-organization.md) is the current detailed owner map. The main refactor separates routers, scanner internals, scan repositories and frontend saved-scan/polling/state modules while preserving behavior.
+
 This inventory maps the repository as it exists in the working tree on 6 November 2026, including uncommitted MCP work. The [file inventory](file-inventory.md) lists tracked and non-ignored paths individually. These are navigation maps, not a claim that every function has been reviewed. See [progress and coverage](PROGRESS.md) for the remaining work.
 
 ## How the pieces fit
@@ -42,12 +44,13 @@ The diagram shows logical interactions, not proof that any service is currently 
 
 | Area | Location and responsibility | Main dependencies |
 |---|---|---|
-| HTTP API and lifecycle | [main.py](../backend/app/main.py): FastAPI setup, auth, scans, history, queue controls, repairs, preferences, health and metrics. [mcp_routes.py](../backend/app/mcp_routes.py): internal MCP bridge. | Schemas, repositories, services, database session |
+| HTTP API and lifecycle | [main.py](../backend/app/main.py): app setup. [api/](../backend/app/api/): auth, scans, history, queue controls, repairs, preferences, health and metrics. [api/mcp.py](../backend/app/api/mcp.py): internal MCP bridge. | Schemas, repositories, services, database session |
+| Scanner internals | [scanning/](../backend/app/services/scanning/): types, limits, HTML checks, browser, screenshots, crawl URLs and timing. | Scan orchestration and axe-core |
 | Scan execution | [scan_worker.py](../backend/app/scan_worker.py), [page_scanner.py](../backend/app/services/page_scanner.py), [axe_scanner.py](../backend/app/services/axe_scanner.py), [scan_options_resolver.py](../backend/app/services/scan_options_resolver.py). | Playwright, axe-core, target sites, scan repository |
 | Identity and data access | [auth service](../backend/app/services/auth_service.py), [auth repository](../backend/app/repositories/auth_repository.py), [auth models](../backend/app/models/auth.py), [auth schemas](../backend/app/schemas/auth.py). | Signed tokens, persisted sessions and password hashes |
 | Persistence | [db.py](../backend/app/db.py), [models](../backend/app/models), [repositories](../backend/app/repositories), [schemas](../backend/app/schemas), [Alembic versions](../backend/alembic/versions). | SQLAlchemy, PostgreSQL, Alembic; tests often use SQLite |
 | Preferences and AI repair | [preferences repository](../backend/app/repositories/preferences_repository.py), [repair repository](../backend/app/repositories/repair_suggestion_repository.py), [repair service](../backend/app/services/repair_suggestion_service.py), [bundle service](../backend/app/services/repair_bundle_service.py), [encryption helper](../backend/app/utils/encryption.py). | User preferences, scan issues, configured AI provider and encryption key |
-| MCP bridge | [MCP routes](../backend/app/mcp_routes.py), [MCP auth](../backend/app/services/mcp_auth.py), [MCP repository](../backend/app/repositories/mcp_repository.py), [MCP models](../backend/app/models/mcp.py). | Signed internal assertions, linked identity and user-scoped reads; currently uncommitted |
+| MCP bridge | [MCP routes](../backend/app/api/mcp.py), [MCP auth](../backend/app/services/mcp_auth.py), [MCP repository](../backend/app/repositories/mcp_repository.py), [MCP models](../backend/app/models/mcp.py). | Signed internal assertions, linked identity and user-scoped reads; currently uncommitted |
 | Cross-cutting | [URL validation](../backend/app/utils/url_utils.py), [rate limit](../backend/app/services/rate_limit.py), [metrics](../backend/app/services/metrics.py). | Runtime configuration and process-local state |
 | Backend verification | [pytest tests](../backend/tests), [requirements](../backend/requirements.txt). | pytest, in-process API tests and test doubles |
 

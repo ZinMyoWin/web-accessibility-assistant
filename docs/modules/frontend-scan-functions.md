@@ -1,6 +1,8 @@
 # Frontend scan functions and data mapping
 
-This reference explains the functions in [saved-scans.ts](../../frontend/src/lib/saved-scans.ts) and [useDashboardScan.ts](../../frontend/src/hooks/useDashboardScan.ts). Read [Frontend pages and workflows](frontend-workflows.md) first for the user journey. These files connect UI events to backend requests and convert saved responses into screen data; they do not themselves implement backend persistence or scanning.
+**Current owners:** [types](../../frontend/src/lib/saved-scans/types.ts), [HTTP calls](../../frontend/src/lib/saved-scans/api.ts), [issue mapping](../../frontend/src/lib/saved-scans/issues.ts), [report mapping](../../frontend/src/lib/saved-scans/reports.ts), [polling/result conversion](../../frontend/src/lib/scan-polling.ts), [estimated progress](../../frontend/src/hooks/useScanProgress.ts), and [Issues state/filtering](../../frontend/src/hooks/useSavedScanIssues.ts). `useDashboardScan` keeps dashboard coordination. Existing `@/lib/saved-scans` imports resolve through `saved-scans/index.ts`.
+
+This reference explains the functions in [saved-scans entry point](../../frontend/src/lib/saved-scans/index.ts) and [useDashboardScan.ts](../../frontend/src/hooks/useDashboardScan.ts). Read [Frontend pages and workflows](frontend-workflows.md) first for the user journey. These files connect UI events to backend requests and convert saved responses into screen data; they do not themselves implement backend persistence or scanning.
 
 ## Data shapes and trust boundary
 
@@ -86,4 +88,4 @@ These helpers have no direct network or database effects and are called by the m
 
 [Saved-scan tests](../../frontend/src/lib/saved-scans.test.ts) currently exercise page grouping/skipped pages and screenshot preservation. [Hook tests](../../frontend/src/hooks/useDashboardScan.test.tsx) exercise selected polling and cancellation paths; [AI tab tests](../../frontend/src/components/reports/AiSuggestionsTab.test.tsx) cover selected generation/export interactions. Before altering request contracts, score/issue mapping, polling, or cancellation, check all callers and add a targeted regression test for the actual changed edge case.
 
-This document reviews the named files and major callers, not every page callback, backend response schema, scanner/worker transaction, concurrency race, accessibility state, or live service interaction. These two files' network error and mapping branches have not all been independently executed for this documentation. Do not treat a computed score or automated issue count as proof of WCAG compliance.
+This document reviews the named files and major callers, not every page callback, backend response schema, scanner/worker transaction, concurrency race, accessibility state, or live service interaction. These modules' network error and mapping branches have not all been independently executed for this documentation. Do not treat a computed score or automated issue count as proof of WCAG compliance.

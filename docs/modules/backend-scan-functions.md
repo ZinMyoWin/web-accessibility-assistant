@@ -1,10 +1,12 @@
 # Scanner and worker function reference
 
+**Current owners:** [page orchestration](../../backend/app/services/page_scanner.py), [HTML parsing/custom checks](../../backend/app/services/scanning/html_checks.py), [browser and fallback](../../backend/app/services/scanning/browser.py), [screenshots](../../backend/app/services/scanning/screenshots.py), [crawl URL policy](../../backend/app/services/scanning/crawl_urls.py), [settings](../../backend/app/services/scanning/settings.py), [timing](../../backend/app/services/scanning/timing.py), and [background jobs/shared queue callbacks](../../backend/app/services/scan_jobs.py). Function names and behavior below are unchanged; use these owners when editing or patching internals.
+
 This reference follows the project-owned functions in [page_scanner.py](../../backend/app/services/page_scanner.py), [axe_scanner.py](../../backend/app/services/axe_scanner.py) and [scan_worker.py](../../backend/app/scan_worker.py). Read [Backend scanning](backend-scanning.md) first for the API and database workflow. Names beginning with `_` are internal implementation details, not a stable external API. The descriptions are based on source inspection; they are not a substitute for a live-browser or concurrency test.
 
 ## Data passed between functions
 
-`ScanOptions` is an immutable collection of scan mode, crawl limits, timeout/delay, filters, WCAG and browser-analysis choices. `PageScanResult` combines a final URL, parsed page data and issues. `CrawlQueueState` is a progress snapshot; `CrawlQueueControl` holds optional `publish`, `refresh` and `should_cancel` callbacks. These types are defined in [page_scanner.py](../../backend/app/services/page_scanner.py). `ScanError` carries a message and HTTP-style status; `ScanCancelled` signals cooperative cancellation. Neither type itself persists a result.
+`ScanOptions` is an immutable collection of scan mode, crawl limits, timeout/delay, filters, WCAG and browser-analysis choices. `PageScanResult` combines a final URL, parsed page data and issues. `CrawlQueueState` is a progress snapshot; `CrawlQueueControl` holds optional `publish`, `refresh` and `should_cancel` callbacks. These types are defined in [scanning/types.py](../../backend/app/services/scanning/types.py) and remain importable through `page_scanner.py`. `ScanError` carries a message and HTTP-style status; `ScanCancelled` signals cooperative cancellation. Neither type itself persists a result.
 
 ## Entry and orchestration
 
