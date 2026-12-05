@@ -8,7 +8,7 @@ axe-core.
 
 from __future__ import annotations
 
-from app.services.scanning import screenshots
+from app.services.scanning import browser, screenshots
 
 import hashlib
 import json
@@ -412,6 +412,57 @@ class _RecordingPage:
 
     def wait_for_timeout(self, timeout) -> None:
         self.timeouts.append(timeout)
+
+
+@pytest.mark.parametrize(
+    ("url", "blocked"),
+    [
+        ("https://securepubads.g.doubleclick.net/tag/js/gpt.js", True),
+        ("https://cdn.permutive.app/script.js", True),
+        ("https://imasdk.googleapis.com/js/sdk.js", True),
+        ("https://example.org/script?host=doubleclick.net", False),
+        ("https://doubleclick.net.example.org/asset", False),
+        ("https://www.bbc.com/technology", False),
+        ("https://ichef.bbci.co.uk/images/example.jpg", False),
+        ("https://cdn.privacy-mgmt.com/cmp.js", False),
+        ("https://c2-eu.piano.io/access", False),
+    ],
+)
+def test_browser_only_routes_known_advertising_and_analytics_urls(url, blocked):
+    patterns = []
+    context = SimpleNamespace(route=lambda pattern, handler: patterns.append(pattern))
+    fake_browser = SimpleNamespace(new_context=lambda **kwargs: context)
+
+    assert browser._new_browser_context(fake_browser) is context
+    assert bool(patterns[0].match(url)) == blocked
+
+
+@pytest.mark.parametrize(
+    ("page_url", "is_top_frame", "is_navigation", "expected"),
+    [
+        ("https://www.bbc.com/technology", True, False, "blockedbyclient"),
+        ("https://www.bbc.com/technology", False, True, "blockedbyclient"),
+        ("about:blank", True, True, "fallback"),
+        ("https://doubleclick.net/about", True, False, "fallback"),
+    ],
+)
+def test_background_route_keeps_explicit_top_level_audits(
+    page_url, is_top_frame, is_navigation, expected
+):
+    calls = []
+    frame = SimpleNamespace(
+        parent_frame=None if is_top_frame else object(),
+        page=SimpleNamespace(url=page_url),
+    )
+    route = SimpleNamespace(
+        request=SimpleNamespace(frame=frame, is_navigation_request=lambda: is_navigation),
+        fallback=lambda: calls.append("fallback"),
+        abort=calls.append,
+    )
+
+    browser._handle_background_request(route)
+
+    assert calls == [expected]
 
 
 def test_render_wait_uses_configured_idle_and_settle(monkeypatch):

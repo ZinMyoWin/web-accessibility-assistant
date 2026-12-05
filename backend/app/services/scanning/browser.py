@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from html import escape
 import re
+from typing import TYPE_CHECKING
 
 from app.schemas.scan import ScanIssue
 from app.utils.url_utils import validate_public_http_url
@@ -31,8 +32,39 @@ from app.services.scanning.screenshots import (
 )
 import logging
 
+if TYPE_CHECKING:
+    from playwright.sync_api import Route
+
 
 logger = logging.getLogger("app.services.page_scanner")
+
+
+# Background ad bidding and analytics can inflate Chromium memory before axe runs.
+_BACKGROUND_RESOURCE_DOMAINS = (
+    "2mdn.net",
+    "adnxs.com",
+    "amazon-adsystem.com",
+    "chartbeat.com",
+    "chartbeat.net",
+    "cxense.com",
+    "doubleclick.net",
+    "doubleverify.com",
+    "googlesyndication.com",
+    "id5-sync.com",
+    "id5-tech.io",
+    "imasdk.googleapis.com",
+    "permutive.app",
+    "prmutv.co",
+    "scorecardresearch.com",
+    "speedcurve.com",
+    "the-ozone-project.com",
+)
+_BACKGROUND_RESOURCE_URL = re.compile(
+    r"^https?://(?:[a-z0-9-]+\.)*(?:"
+    + "|".join(map(re.escape, _BACKGROUND_RESOURCE_DOMAINS))
+    + r")\.?(?=[:/?#]|$)",
+    re.IGNORECASE,
+)
 
 
 class BrowserSession:
@@ -309,7 +341,7 @@ def _run_playwright_analysis(
 
 
 def _new_browser_context(browser):
-    return browser.new_context(
+    context = browser.new_context(
         viewport={"width": 1440, "height": 960},
         locale="en-US",
         color_scheme="light",
@@ -319,6 +351,31 @@ def _new_browser_context(browser):
             "Chrome/133.0.0.0 Safari/537.36"
         ),
     )
+    context.route(_BACKGROUND_RESOURCE_URL, _handle_background_request)
+    return context
+
+
+def _handle_background_request(route: Route) -> None:
+    from playwright.sync_api import Error
+
+    request = route.request
+    try:
+        frame = request.frame
+    except Error:
+        # Initial navigations may arrive before Playwright exposes their frame.
+        if request.is_navigation_request():
+            route.fallback()
+        else:
+            route.abort("blockedbyclient")
+        return
+
+    if (
+        (request.is_navigation_request() and frame.parent_frame is None)
+        or _BACKGROUND_RESOURCE_URL.match(frame.page.url)
+    ):
+        route.fallback()
+        return
+    route.abort("blockedbyclient")
 
 
 def _wait_for_rendered_content(page, page_timeout_ms: int) -> None:

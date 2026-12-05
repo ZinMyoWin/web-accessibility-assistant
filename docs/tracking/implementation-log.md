@@ -1,5 +1,21 @@
 # Implementation Log
 
+## 2026-12-05 - BBC Technology browser memory
+
+The BBC Technology single-page scan restarted the 512 MiB Render worker before it saved a page. In a local container using the worker image and public page assets, the original scan hit the memory limit during axe-core analysis with screenshots both enabled and disabled. Chromium was already carrying most of the memory after the page rendered and its advertising and analytics scripts had loaded. A 768 MiB baseline with screenshots disabled still reached 699.7 MiB.
+
+The shared browser context now skips a fixed set of background advertising and analytics requests. Direct visits to those sites continue normally. The filter leaves page content, styles, images, consent and subscription services available. Findings describe the page that the filtered browser rendered.
+
+| BBC Technology test (512 MiB cap) | Outcome |
+| --- | --- |
+| Before, screenshots enabled | Out-of-memory kill during axe-core, before capture |
+| Before, screenshots disabled | Out-of-memory kill during axe-core |
+| After, screenshots enabled | 457.8–462.0 MiB peak, two successful runs with two saved images each |
+| After, screenshots disabled | 407.3–409.2 MiB peak, two successful runs |
+| After, Chromium reused for both modes | Both runs completed, with a shared peak of 453.1 MiB |
+
+The capped runs used the live BBC page with public assets and an isolated database. Peak memory may vary as the page and its resources change.
+
 ## 2026-12-05 - Worker memory and interrupted scans
 
 ### What changed

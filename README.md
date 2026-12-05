@@ -356,6 +356,9 @@ Documentation changes:
 
 The scanner asks axe-core to keep full details for accessibility violations. This
 reduces the worker's peak memory on dense pages and keeps screenshot capture available.
+The browser skips requests to a small list of advertising and analytics providers
+when they are loaded in the background by another site. Scan findings and screenshots
+reflect the page rendered with that filter.
 For queued scans, the dashboard shows when a worker is running, when a scan was
 interrupted and is waiting for a retry, and when a retry starts or the scan fails.
 Workers send heartbeat updates during slow pages. A retry updates the findings

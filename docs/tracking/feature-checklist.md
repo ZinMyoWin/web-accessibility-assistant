@@ -234,6 +234,7 @@ Update this checklist whenever a feature is added, removed, or materially change
 - [x] Screenshot capture cap per page (`SCAN_MAX_SCREENSHOTS`)
 - [x] Vendored, pinned axe-core asset with worker-startup warm cache (`AXE_SCRIPT_PATH`, CDN fallback only)
 - [x] axe-core keeps full node details for violations and limits unused results to reduce peak scanning memory
+- [x] The scan browser skips known background ad and analytics requests to reduce memory use while keeping screenshots available on single-page scans
 - [x] Per-scan phase timings on scan responses and structured `scan_timing` worker log lines
 - [x] Multi-page scan time budget (`SCAN_MAX_SECONDS`)
 - [x] SSRF hardening: scheme/credential/length validation, optional private-target blocking, post-redirect final-URL revalidation (`SCAN_ALLOW_PRIVATE_TARGETS`)
