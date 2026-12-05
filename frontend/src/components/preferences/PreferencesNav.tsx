@@ -1,6 +1,7 @@
 "use client"
 
 import { cn } from "@/lib/utils"
+import { Link2 } from "lucide-react"
 
 const sections = [
   { id: "sec-ai", label: "AI Provider", icon: "ai" },
@@ -8,10 +9,12 @@ const sections = [
   { id: "sec-wcag", label: "WCAG Standard", icon: "wcag" },
   { id: "sec-notif", label: "Notifications", icon: "notif" },
   { id: "sec-appear", label: "Appearance", icon: "appear" },
+  { id: "sec-mcp", label: "ChatGPT connection", icon: "mcp" },
   { id: "sec-danger", label: "Danger Zone", icon: "danger" },
 ] as const
 
 const icons: Record<string, React.ReactNode> = {
+  mcp: <Link2 aria-hidden="true" className="size-3.5" />,
   ai: (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="size-3.5">
       <path d="M3 8a5 5 0 0110 0M8 3v1M8 12v1M12.2 5.2l-.7.7M4.5 10.5l-.7.7M13 8h-1M4 8H3" strokeLinecap="round" />

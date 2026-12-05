@@ -84,6 +84,14 @@ This document is meant to support:
 - testing evidence
 - supervisor updates
 
+## 2026-12-05 - Auth0 account linking in Preferences
+
+- Added a Preferences entry point that binds the Auth0 authorization attempt to
+  the signed-in AccessAudit session and reuses the existing MCP link checks.
+- Verified form submission and the callback with local automated tests. The
+  [MCP integration guide](../guides/mcp-integration.md) lists the Auth0 callback,
+  frontend settings, and steps for verifying the same identity in ChatGPT.
+
 ## 2026-11-04 - Authenticated Remote MCP Integration
 
 ### What

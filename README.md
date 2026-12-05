@@ -30,7 +30,8 @@ Scan execution uses the saved Preferences by default (mode, page limits, crawl d
 Authenticated remote AI access is available through the optional MCP integration at
 `/api/mcp`. It exposes three bounded read tools for saved scans, a usage resource,
 and a review prompt. OAuth provider configuration and an explicit account link are
-required; missing configuration leaves MCP disabled. See the
+required. For Auth0 deployments, use **Preferences → ChatGPT connection → Link
+Auth0 account**. Missing configuration leaves MCP disabled. See the
 [MCP integration guide](docs/guides/mcp-integration.md) for architecture, environment
 variables, account linking, deployment prerequisites, and ChatGPT/Claude setup.
 

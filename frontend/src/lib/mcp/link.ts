@@ -3,8 +3,18 @@ import { z } from "zod"
 import { authOptions } from "@/lib/auth-options"
 import { authenticate, createDelegation } from "./auth"
 import { McpBackendClient } from "./backend"
-import { getMcpConfig, McpHttpError } from "./config"
+import { getMcpConfig, McpHttpError, type McpConfig } from "./config"
 import { mcpErrorResponse, validateMcpOrigin } from "./http"
+
+export async function linkMcpIdentity(request: Request, config: McpConfig, appToken: string) {
+  const identity = await authenticate(request, config)
+  const assertion = await createDelegation(identity, config)
+  const backend = new McpBackendClient(config, assertion, request.signal)
+  return backend.request("/link", z.object({ linked: z.literal(true), user_id: z.string().uuid() }), {
+    method: "POST",
+    headers: { Authorization: `Bearer ${appToken}`, "X-MCP-Assertion": assertion },
+  })
+}
 
 export async function handleLinkRequest(request: Request): Promise<Response> {
   try {
@@ -21,13 +31,7 @@ export async function handleLinkRequest(request: Request): Promise<Response> {
       return Response.json(output, { headers: { "Cache-Control": "no-store" } })
     }
     if (request.method !== "POST") throw new McpHttpError(405, "Use POST to link or DELETE to revoke MCP access.")
-    const identity = await authenticate(request, config)
-    const assertion = await createDelegation(identity, config)
-    const backend = new McpBackendClient(config, assertion, request.signal)
-    const output = await backend.request("/link", z.object({ linked: z.literal(true), user_id: z.string().uuid() }), {
-      method: "POST",
-      headers: { Authorization: `Bearer ${session.accessToken}`, "X-MCP-Assertion": assertion },
-    })
+    const output = await linkMcpIdentity(request, config, session.accessToken)
     return Response.json(output, { headers: { "Cache-Control": "no-store" } })
   } catch (error) {
     return mcpErrorResponse(error)

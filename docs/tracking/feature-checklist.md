@@ -18,6 +18,7 @@ Update this checklist whenever a feature is added, removed, or materially change
 - [x] Optional authenticated remote MCP endpoint using official TypeScript SDK v2
 - [x] OAuth issuer/audience/JWKS/scope verification and protected-resource metadata
 - [x] Explicit application-session plus OAuth identity linking and immediate unlink revocation
+- [x] Auth0 account linking from Preferences using server-side authorization code exchange with PKCE
 - [x] Ownership-scoped scan summaries and SQL-paginated issue projections without screenshots
 - [x] Shared database MCP request limits, safe errors, and operation audit events
 - [x] Three read tools, usage resource, and saved-scan review prompt

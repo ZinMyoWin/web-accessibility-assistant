@@ -9,6 +9,7 @@ import { NotificationsSection } from "@/components/preferences/NotificationsSect
 import { AppearanceSection } from "@/components/preferences/AppearanceSection"
 import { DangerZoneSection } from "@/components/preferences/DangerZoneSection"
 import { SaveBar } from "@/components/preferences/SaveBar"
+import { Auth0LinkSection } from "@/components/preferences/Auth0LinkSection"
 import { usePreferences, type AppPreferences } from "@/lib/contexts/PreferencesContext"
 
 export default function PreferencesPage() {
@@ -82,6 +83,7 @@ export default function PreferencesPage() {
             <WcagStandardSection draft={draft} updateDraft={updateDraft} />
             <NotificationsSection draft={draft} updateDraft={updateDraft} />
             <AppearanceSection draft={draft} updateDraft={updateDraft} />
+            <Auth0LinkSection />
             <DangerZoneSection
               onToast={showToast}
               onClearHistory={async () => {

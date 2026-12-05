@@ -32,6 +32,9 @@ scan ownership. `mcp_account_links` and `mcp_rate_limits` are introduced by migr
 processes. No write tools, provider keys, screenshots, or worker diagnostics are
 exposed. NextAuth remains the application's browser session layer; the configured
 external provider supplies OAuth consent, PKCE, registration, and token issuance.
+For Auth0, the Preferences link flow binds an expiring PKCE attempt to the current
+AccessAudit session and exchanges the code on the frontend server. The existing
+MCP link endpoint in FastAPI verifies the application session and stores the binding.
 
 The in-app endpoint reuses the frontend deployment and backend connection rather
 than adding a service. Consider a separate service only if MCP traffic needs

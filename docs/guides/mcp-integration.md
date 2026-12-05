@@ -145,9 +145,40 @@ scan worker needs none of the MCP credentials.
 
 ### Link an OAuth identity to an existing account
 
-Linking proves control of **both** identities. No matching by email or automatic
-account creation occurs. The first release provides account-management API routes;
-it does not include a provider-specific linking wizard.
+Linking proves control of both identities. The backend stores the verified OAuth
+issuer and subject against the signed-in AccessAudit account.
+
+#### Link through Preferences with Auth0
+
+1. In Auth0, create a **Regular Web Application** for AccessAudit account linking.
+   Enable the Authorization Code grant and set its token endpoint authentication
+   method to **Post** (`client_secret_post`). Add this exact production Allowed
+   Callback URL:
+   `https://web-accessibility-assistant.vercel.app/api/mcp/link/auth0/callback`.
+   For another deployment, use the origin of its `MCP_PUBLIC_URL` with the same
+   callback path.
+2. Use the same Auth0 issuer and API as the ChatGPT connection. The Auth0 API
+   identifier must match `MCP_PUBLIC_URL` exactly, including `/api/mcp`, and the API
+   must grant `scans:read` to the linking application and intended user.
+   Enable the same Auth0 connection for both clients.
+3. Add `MCP_AUTH0_LINK_CLIENT_ID` and `MCP_AUTH0_LINK_CLIENT_SECRET` to the
+   **frontend server** environment for the target deployment. Redeploy the frontend
+   after setting them. The existing MCP settings and backend migrations still apply.
+4. Sign in to the intended AccessAudit account and open **Preferences → ChatGPT
+   connection → Link Auth0 account**. At Auth0, use the same tenant, login connection
+   and user you used to authorize the ChatGPT plugin. A matching email is insufficient
+   when two Auth0 identities use different connections. In Auth0's user details or
+   tenant logs, compare the user ID for both logins. Both must resolve to the same
+   OAuth issuer and `sub`. If the setup issues different subjects per client, configure
+   a shared subject for the two clients before relying on this button.
+5. After Preferences confirms the link, ask the ChatGPT connection to list your latest
+   accessibility scans.
+
+AccessAudit ties each attempt to the current app session for ten minutes. The server
+exchanges the authorization code using PKCE and sends the verified identity through
+the existing account-link endpoint. The Auth0 token stays on the server.
+
+#### Link through another trusted OAuth client
 
 1. Sign in to the intended AccessAudit account in the browser.
 2. Through a trusted client registered with your provider, complete its
