@@ -17,6 +17,8 @@ logger = logging.getLogger("app.services.page_scanner")
 
 
 _VIEWPORT_CAPTURE_KEY = "__viewport__"
+_MAX_CAPTURE_WIDTH = 800.0
+_MAX_CAPTURE_HEIGHT = 450.0
 
 
 def _attach_issue_screenshots(page, issues: list[ScanIssue]) -> None:
@@ -67,14 +69,16 @@ def _capture_screenshot_bytes(page, selector: str | None) -> bytes | None:
 
     try:
         viewport = page.viewport_size or {"width": 1280, "height": 720}
+        width = min(viewport["width"], _MAX_CAPTURE_WIDTH)
+        height = min(viewport["height"], _MAX_CAPTURE_HEIGHT)
         return page.screenshot(
             type="jpeg",
             quality=65,
             clip={
-                "x": 0,
-                "y": 0,
-                "width": float(min(viewport["width"], 1280)),
-                "height": float(min(viewport["height"], 720)),
+                "x": (viewport["width"] - width) / 2,
+                "y": (viewport["height"] - height) / 2,
+                "width": width,
+                "height": height,
             },
         )
     except Exception:
@@ -123,32 +127,22 @@ def _build_issue_selector(issue: ScanIssue) -> str | None:
 def _build_context_clip(page, box: dict[str, float]) -> dict[str, float]:
     viewport = page.viewport_size or {"width": 1280, "height": 720}
 
-    padding_x = 140.0
-    padding_y = 120.0
-    min_width = 760.0
-    min_height = 420.0
-
-    clip_x = max(box["x"] - padding_x, 0.0)
-    clip_y = max(box["y"] - padding_y, 0.0)
-    clip_width = max(box["width"] + (padding_x * 2), min_width)
-    clip_height = max(box["height"] + (padding_y * 2), min_height)
-
-    max_width = float(viewport["width"])
-    max_height = float(viewport["height"])
-
-    if clip_x + clip_width > max_width:
-        clip_x = max(max_width - clip_width, 0.0)
-    if clip_y + clip_height > max_height:
-        clip_y = max(max_height - clip_height, 0.0)
-
-    clip_width = min(clip_width, max_width)
-    clip_height = min(clip_height, max_height)
+    padding_x = 64.0
+    padding_y = 48.0
+    clip_width = min(
+        max(box["width"] + 2 * padding_x, 480.0), _MAX_CAPTURE_WIDTH, viewport["width"]
+    )
+    clip_height = min(
+        max(box["height"] + 2 * padding_y, 270.0), _MAX_CAPTURE_HEIGHT, viewport["height"]
+    )
+    center_x = (max(box["x"], 0.0) + min(box["x"] + box["width"], viewport["width"])) / 2
+    center_y = (max(box["y"], 0.0) + min(box["y"] + box["height"], viewport["height"])) / 2
 
     return {
-        "x": float(clip_x),
-        "y": float(clip_y),
-        "width": float(clip_width),
-        "height": float(clip_height),
+        "x": min(max(center_x - clip_width / 2, 0.0), viewport["width"] - clip_width),
+        "y": min(max(center_y - clip_height / 2, 0.0), viewport["height"] - clip_height),
+        "width": clip_width,
+        "height": clip_height,
     }
 
 

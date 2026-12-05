@@ -395,7 +395,7 @@ The wins come from worker-level browser reuse, tuned render waits, a screenshot 
 - Performance and observability limits: rate-limit buckets, metrics and phase timings are **per process/worker**; a multi-instance deployment needs a shared limiter/metrics store and should scrape each process.
 - Database sizing: `replicas × (DB_POOL_SIZE + DB_MAX_OVERFLOW)` must stay below the managed PostgreSQL connection limit.
 - URL validation: `backend/app/utils/url_utils.py` now rejects non-http(s), embedded credentials and overlong URLs and can block private/reserved targets via `SCAN_ALLOW_PRIVATE_TARGETS=false` (recommended production setting); DNS rebinding remains a residual risk.
-- Screenshot cap: `SCAN_MAX_SCREENSHOTS` bounds captures per page (default 10), so very noisy pages intentionally have fewer images than issues — locators are unaffected.
+- Screenshot limits: Each image is cropped to at most 800 × 450 pixels. `SCAN_MAX_SCREENSHOTS` bounds captures per page (default 10), so very noisy pages intentionally have fewer images than issues.
 
 ## Current Gaps
 

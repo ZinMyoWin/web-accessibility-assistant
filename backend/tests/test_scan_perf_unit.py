@@ -531,6 +531,50 @@ def test_rendered_demo_content_detects_injected_violations(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("viewport", "box", "expected_clip"),
+    [
+        (
+            {"width": 1280, "height": 720},
+            None,
+            {"x": 240, "y": 135, "width": 800, "height": 450},
+        ),
+        (
+            {"width": 360, "height": 640},
+            None,
+            {"x": 0, "y": 95, "width": 360, "height": 450},
+        ),
+        (
+            {"width": 1280, "height": 720},
+            {"x": 0, "y": 0, "width": 1280, "height": 2000},
+            {"x": 240, "y": 135, "width": 800, "height": 450},
+        ),
+        (
+            {"width": 1280, "height": 720},
+            {"x": 1200, "y": 660, "width": 40, "height": 30},
+            {"x": 800, "y": 450, "width": 480, "height": 270},
+        ),
+    ],
+)
+def test_screenshot_crops_stay_small_and_inside_the_viewport(
+    monkeypatch, viewport, box, expected_clip
+):
+    page = _ScreenshotPage()
+    page.viewport_size = viewport
+    captured = {}
+
+    def screenshot(**kwargs):
+        captured.update(kwargs)
+        return b"image"
+
+    monkeypatch.setattr(page, "screenshot", screenshot)
+    monkeypatch.setattr(_FakeLocator, "bounding_box", lambda self: box)
+
+    selector = "img" if box is not None else None
+    assert screenshots._capture_screenshot_bytes(page, selector) == b"image"
+    assert captured["clip"] == expected_clip
+
+
 def test_screenshot_cap_limits_unique_captures(monkeypatch):
     monkeypatch.setenv("SCAN_MAX_SCREENSHOTS", "10")
     monkeypatch.setattr(screenshots, "_store_screenshot", lambda *_a: "stored")

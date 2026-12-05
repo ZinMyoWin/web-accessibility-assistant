@@ -231,7 +231,7 @@ Update this checklist whenever a feature is added, removed, or materially change
 - [x] Worker-level Chromium reuse across queued scan jobs (`SCAN_BROWSER_REUSE_ENABLED`, recycle after `SCAN_BROWSER_MAX_JOBS`)
 - [x] Browser crash/disconnect recovery plus one-time per-worker session teardown
 - [x] Configurable render waits (`SCAN_RENDER_IDLE_TIMEOUT_MS`, `SCAN_RENDER_SETTLE_MS`)
-- [x] Screenshot capture cap per page (`SCAN_MAX_SCREENSHOTS`)
+- [x] Screenshot capture cap per page (`SCAN_MAX_SCREENSHOTS`) and per-image crop limit (800 × 450 pixels)
 - [x] Vendored, pinned axe-core asset with worker-startup warm cache (`AXE_SCRIPT_PATH`, CDN fallback only)
 - [x] axe-core keeps full node details for violations and limits unused results to reduce peak scanning memory
 - [x] The scan browser skips known background ad and analytics requests to reduce memory use while keeping screenshots available on single-page scans

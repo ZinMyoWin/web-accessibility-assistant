@@ -1,5 +1,19 @@
 # Implementation Log
 
+## 2026-12-05 - Smaller issue screenshot crops
+
+Issue screenshots now use a crop of at most 800 × 450 pixels around the visible part of the issue's element. If the element cannot be captured, the scanner uses a centered crop of the viewport. The browser still renders at its original viewport size for accessibility checks.
+
+Two runs per configuration used the live BBC Technology page, a fresh test database, and the same 512 MiB container limit. The peaks include the worker and Chromium.
+
+| Configuration | Peak total memory | Saved results per run |
+| --- | ---: | --- |
+| Previous crop, screenshots on | 484.2–486.0 MiB | 58 findings and two distinct images |
+| Smaller crop, screenshots on | 456.0–467.3 MiB | 58 findings and two distinct images |
+| Smaller crop, screenshots off | 415.4–421.2 MiB | 58 findings and zero images |
+
+The test reopened the database and decoded the saved JPEGs. It used inline image storage in isolation. Actual peaks can vary with the page and its resources.
+
 ## 2026-12-05 - BBC Technology browser memory
 
 The BBC Technology single-page scan restarted the 512 MiB Render worker before it saved a page. In a local container using the worker image and public page assets, the original scan hit the memory limit during axe-core analysis with screenshots both enabled and disabled. Chromium was already carrying most of the memory after the page rendered and its advertising and analytics scripts had loaded. A 768 MiB baseline with screenshots disabled still reached 699.7 MiB.
