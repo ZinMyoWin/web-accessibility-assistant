@@ -1,5 +1,8 @@
 # AccessAudit MCP Integration
 
+For the deployed AccessAudit/Auth0 setup and the December 5, 2026 ChatGPT
+validation, see the [MCP production runbook](mcp-production-runbook.md).
+
 ## What is implemented
 
 AccessAudit exposes saved accessibility scans to authenticated remote MCP clients at
@@ -129,6 +132,8 @@ a linked application account.
 | `MCP_OAUTH_JWKS_URL` | Frontend | Trusted HTTPS JWKS URL obtained from provider configuration/discovery |
 | `MCP_INTERNAL_SECRET` | Frontend and backend | Matching random secret of at least 32 UTF-8 bytes; distinct from app session and Google proxy secrets |
 | `MCP_ALLOWED_ORIGINS` | Frontend | Optional comma-separated additional exact origins, without paths; canonical frontend origin is always allowed |
+| `MCP_AUTH0_LINK_CLIENT_ID` | Frontend | Auth0 application client ID used only by the Preferences linking flow |
+| `MCP_AUTH0_LINK_CLIENT_SECRET` | Frontend | Auth0 application client secret used for the server-side linking code exchange |
 | `MCP_RATE_LIMIT_PER_MINUTE` | Backend | Shared per-app-user internal bridge operation budget, integer 1–10000; default 60 |
 | `AUTH_API_BASE_URL` | Frontend | Existing server-side backend URL; required explicitly for MCP and preferably private |
 
@@ -425,7 +430,9 @@ The implementation verification on 2026-11-04 passed all 234 backend tests,
 TypeScript, production build, both Compose configuration checks, and a running
 production-server reverse-proxy Host/OAuth-challenge smoke check. The new migration
 was also cycled forward/backward/forward on a disposable SQLite database at the
-previous revision. Production PostgreSQL and hosted OAuth clients remain untested.
+previous revision. The December 5 rollout verified one hosted ChatGPT scan-list
+request and its account link. See the [production validation record](mcp-production-runbook.md#december-5-rollout-and-validation)
+for the observed responses and scope.
 
 Before opening production access, verify missing/wrong tokens cannot discover
 tools, authorize and link two distinct accounts, confirm each sees only its own

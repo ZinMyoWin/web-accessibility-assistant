@@ -34,6 +34,8 @@ required. For Auth0 deployments, use **Preferences → ChatGPT connection → Li
 Auth0 account**. Missing configuration leaves MCP disabled. See the
 [MCP integration guide](docs/guides/mcp-integration.md) for architecture, environment
 variables, account linking, deployment prerequisites, and ChatGPT/Claude setup.
+For the hosted Auth0 setup, rollout troubleshooting, and the read-only ChatGPT
+retest, see the [MCP production runbook](docs/guides/mcp-production-runbook.md).
 
 - Frontend: Next.js 15, React 19, Auth.js, Tailwind CSS v4, Vitest, Testing Library, Playwright
 - Backend: FastAPI, Pydantic, SQLAlchemy, Alembic, pytest

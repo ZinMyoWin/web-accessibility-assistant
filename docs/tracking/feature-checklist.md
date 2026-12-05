@@ -23,8 +23,12 @@ Update this checklist whenever a feature is added, removed, or materially change
 - [x] Shared database MCP request limits, safe errors, and operation audit events
 - [x] Three read tools, usage resource, and saved-scan review prompt
 - [x] Protocol, crypto, account-isolation, pagination, concurrency, and link tests
-- [ ] Configure production OAuth provider and HTTPS ingress; migrate intended database
-- [ ] Verify hosted ChatGPT and Claude OAuth consent and tool calls with real accounts
+- [x] Configure production Auth0 and HTTPS ingress with working MCP account-link persistence
+- [x] Verify hosted ChatGPT OAuth, account linking, and one saved-scan list request
+- [ ] Verify other hosted MCP tools and the Claude client
+
+See the [MCP production runbook](../guides/mcp-production-runbook.md#december-5-rollout-and-validation)
+for the scope and evidence of the December 5, 2026 production check.
 
 - [x] FastAPI application entry point
 - [x] Root endpoint `GET /`

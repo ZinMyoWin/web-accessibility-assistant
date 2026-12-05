@@ -84,13 +84,21 @@ This document is meant to support:
 - testing evidence
 - supervisor updates
 
-## 2026-12-05 - Auth0 account linking in Preferences
+## 2026-12-05 - Hosted MCP rollout and Auth0 account linking
 
 - Added a Preferences entry point that binds the Auth0 authorization attempt to
   the signed-in AccessAudit session and reuses the existing MCP link checks.
-- Verified form submission and the callback with local automated tests. The
-  [MCP integration guide](../guides/mcp-integration.md) lists the Auth0 callback,
-  frontend settings, and steps for verifying the same identity in ChatGPT.
+- Deployed commit `b7163850b7f7104d03129fb0cfaf6c90e4822464` to Vercel. Codex
+  reported 154 frontend tests and TypeScript passing before the push.
+- Restored public discovery by removing the malformed origins override and
+  redeploying Vercel. Aligned the bridge settings on both services, then granted
+  the separate Auth0 linking application user-delegated `scans:read`.
+- Render recorded the successful production link (`POST /mcp/link` 200 at
+  13:24:58 UTC). ChatGPT returned one saved scan, with Render recording
+  `GET /mcp/identity` and `GET /mcp/scans` 200 at 13:26:37 UTC. The live check
+  covered this single ChatGPT scan-list request.
+- See the [MCP production runbook](../guides/mcp-production-runbook.md#december-5-rollout-and-validation)
+  for setup, troubleshooting, and the retest procedure.
 
 ## 2026-11-04 - Authenticated Remote MCP Integration
 

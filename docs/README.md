@@ -22,6 +22,8 @@ This folder contains deeper project documentation. Start with the root `README.m
 - [Refactoring decisions](audits/refactoring-changelog.md): changes made and decisions deferred.
 - [MCP integration](guides/mcp-integration.md): optional authenticated remote AI
   access, tool inventory, OAuth/account linking, deployment, and client setup.
+- [MCP production runbook](guides/mcp-production-runbook.md) covers the hosted Auth0
+  setup, rollout resolutions, and the verified ChatGPT scan-list check.
 
 | Question | Read This File |
 |---|---|
