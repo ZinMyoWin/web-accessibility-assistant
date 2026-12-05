@@ -354,6 +354,15 @@ Documentation changes:
 
 ## Performance
 
+The scanner asks axe-core to keep full details for accessibility violations. This
+reduces the worker's peak memory on dense pages and keeps screenshot capture available.
+For queued scans, the dashboard shows when a worker is running, when a scan was
+interrupted and is waiting for a retry, and when a retry starts or the scan fails.
+Workers send heartbeat updates during slow pages. A retry updates the findings
+for each page it finishes revisiting and keeps the other saved findings. If you
+cancel while a worker is still running, the dashboard shows the request until
+the scan is confirmed stopped.
+
 Measured on the same machine/harness before and after the optimization work (details and caveats in `docs/architecture/performance-results.md`):
 
 | Workload (production worker shape) | Before | After | Change |
@@ -377,7 +386,7 @@ The wins come from worker-level browser reuse, tuned render waits, a screenshot 
 - Screenshots: Cloudinary is preferred in production so PostgreSQL does not store large inline data URLs.
 - Crawl memory: repeat multi-page scans may skip previously scanned internal URLs; reports must show scanned and skipped pages clearly.
 - AI suggestions: provider keys are encrypted before persistence and must never be exposed in API responses.
-- Scan cancellation: `cancel_requested_at` is a request flag; the worker/background job owns the transition to the terminal `cancelled` status, so never mark `cancelled` from the web request for a running scan.
+- Scan cancellation: `cancel_requested_at` is a request flag while a live worker or background job is still active. The API can cancel a queued scan or an expired worker claim immediately.
 - Preferences-driven scans: `scan_options_resolver.py` is the only place saved defaults are merged with request overrides, and the resolved options are what the queued worker consumes.
 - Browser reuse: the worker keeps one Chromium process alive (`SCAN_BROWSER_REUSE_ENABLED`, recycler at `SCAN_BROWSER_MAX_JOBS`) — plan for its RAM (~150–300 MB per worker) and keep the kill switch documented for rollback.
 - Performance and observability limits: rate-limit buckets, metrics and phase timings are **per process/worker**; a multi-instance deployment needs a shared limiter/metrics store and should scrape each process.

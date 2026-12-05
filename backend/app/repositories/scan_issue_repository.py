@@ -47,6 +47,41 @@ def append_scan_issue_records(
     return len(tail)
 
 
+def replace_page_issue_records(
+    session: Session, scan_run: ScanRun, page_urls: set[str], issues: list[ScanIssue]
+) -> None:
+    """Save the retry's findings for finished pages and keep all other pages."""
+    for_scan = ScanIssueRecord.scan_run_id == scan_run.id
+    max_position = session.scalar(select(func.max(ScanIssueRecord.position)).where(for_scan))
+    session.query(ScanIssueRecord).filter(
+        for_scan, ScanIssueRecord.page_url.in_(page_urls)
+    ).delete(synchronize_session=False)
+    updated_issues = (issue for issue in issues if issue.page_url in page_urls)
+    session.add_all(
+        _build_issue_record(scan_run.id, position, issue)
+        for position, issue in enumerate(updated_issues, start=(max_position or 0) + 1)
+    )
+    session.flush()
+    counts = dict(session.execute(
+        select(ScanIssueRecord.severity, func.count())
+        .where(for_scan)
+        .group_by(ScanIssueRecord.severity)
+    ).all())
+    scan_run.total_issues = sum(counts.values())
+    scan_run.high_count = counts.get("high", 0)
+    scan_run.medium_count = counts.get("medium", 0)
+    scan_run.low_count = counts.get("low", 0)
+
+
+def get_latest_scan_issue_id(session: Session, scan_id: UUID) -> UUID | None:
+    return session.scalar(
+        select(ScanIssueRecord.id)
+        .where(ScanIssueRecord.scan_run_id == scan_id)
+        .order_by(ScanIssueRecord.position.desc())
+        .limit(1)
+    )
+
+
 def _replace_scan_issue_records(
     session: Session,
     scan_run: ScanRun,
@@ -99,17 +134,3 @@ def _apply_issue_summary_counts(scan_run: ScanRun, issues: list[ScanIssue]) -> N
     scan_run.high_count = sum(issue.severity == "high" for issue in issues)
     scan_run.medium_count = sum(issue.severity == "medium" for issue in issues)
     scan_run.low_count = sum(issue.severity == "low" for issue in issues)
-
-
-def _discard_partial_issue_records(session: Session, scan_run: ScanRun) -> int:
-    """Delete partial issue rows left behind by a previous worker attempt."""
-    deleted_count = (
-        session.query(ScanIssueRecord)
-        .filter(ScanIssueRecord.scan_run_id == scan_run.id)
-        .delete(synchronize_session=False)
-    )
-    scan_run.total_issues = 0
-    scan_run.high_count = 0
-    scan_run.medium_count = 0
-    scan_run.low_count = 0
-    return int(deleted_count or 0)

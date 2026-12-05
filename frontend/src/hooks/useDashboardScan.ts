@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useScanProgress } from "@/hooks/useScanProgress"
 import {
   ScanCancelledError,
@@ -70,7 +70,10 @@ export function useDashboardScan() {
   const [notifications, setNotifications] = useState<ScanNotification[]>([])
 
   const latestScanRef = useRef<SavedScanDetail | null>(null)
-  const cancelRequestedRef = useRef(false)
+  const cancelConfirmedRef = useRef(false)
+  const scanControllerRef = useRef<AbortController | null>(null)
+
+  useEffect(() => () => scanControllerRef.current?.abort(), [])
 
   function getLatestScan(): SavedScanDetail | null {
     return latestScanRef.current
@@ -113,13 +116,17 @@ export function useDashboardScan() {
     setActiveScan(null)
     setNotifications([])
     setIsCancelling(false)
-    cancelRequestedRef.current = false
+    cancelConfirmedRef.current = false
     latestScanRef.current = null
+    const controller = new AbortController()
+    scanControllerRef.current = controller
     beginProgress(mode)
+    let pendingScanId: string | null | undefined
 
     try {
       const response = await fetch(`${API}/scan/page`, {
         method: "POST",
+        signal: controller.signal,
         headers: authHeaders(token, { "Content-Type": "application/json" }),
         body: JSON.stringify({
           url,
@@ -141,12 +148,15 @@ export function useDashboardScan() {
       }
 
       const data = (await response.json()) as ScanResponse
-      const pendingScanId = isPendingScan(data) ? data.scan_id : null
+      pendingScanId = isPendingScan(data) ? data.scan_id : null
 
       if (isPendingScan(data)) {
         if (!pendingScanId) {
           throw new Error("Scan was queued but no scan ID was returned.")
         }
+        stopProgress()
+        setProgress(0)
+        setProgressState(data.status === "queued" ? "waiting" : "active")
         setProgressText(
           data.status === "queued"
             ? "Scan queued - waiting for scan worker..."
@@ -158,35 +168,33 @@ export function useDashboardScan() {
         ? await pollScanUntilComplete(
             pendingScanId,
             (scan) => {
-              if (!token || cancelRequestedRef.current) {
+              if (controller.signal.aborted || cancelConfirmedRef.current) {
+                return
+              }
+              const isPending = scan.status === "queued" || scan.status === "running"
+              if (isPending && latestScanRef.current?.cancel_requested_at && !scan.cancel_requested_at) {
                 return
               }
               latestScanRef.current = scan
               setActiveScan(scan)
-              // Lightweight polls carry `issues: []`; only replace the displayed
-              // results when the response actually includes issue rows.
-              if (scan.issues.length > 0) {
-                // Stream partial per-page results so issues appear while
-                // later pages are still being scanned.
+              // A lightweight response omits findings even when the summary has them.
+              if (scan.issues.length > 0 || (scan.pages_scanned > 0 && scan.summary.total_issues === 0)) {
                 setResult(mapSavedScanToScanResponse(scan))
               }
-              const liveIssueSuffix =
-                scan.summary.total_issues > 0
-                  ? ` (${scan.summary.total_issues} issue${scan.summary.total_issues !== 1 ? "s" : ""} found so far)`
-                  : ""
-              setProgressText(
-                scan.status === "queued"
-                  ? "Scan queued - waiting for scan worker..."
-                  : scan.current_page_url
-                    ? `Scanning ${shortenUrl(scan.current_page_url)}...${liveIssueSuffix}`
-                    : `Scan worker is running full page analysis...${liveIssueSuffix}`
-              )
+              if (scan.page_limit) {
+                setProgress(Math.min(99, (scan.pages_scanned / scan.page_limit) * 100))
+              }
+              if (isPending) {
+                setProgressState(scan.status === "queued" || scan.cancel_requested_at ? "waiting" : "active")
+                setProgressText(scanProgressMessage(scan))
+              }
             },
             token,
-            () => cancelRequestedRef.current
+            () => controller.signal.aborted || cancelConfirmedRef.current
           )
         : data
 
+      if (controller.signal.aborted) return
       setResult(completedData)
       if (!pendingScanId) {
         setActiveScan(null)
@@ -206,19 +214,13 @@ export function useDashboardScan() {
         preferences
       )
     } catch (scanError) {
+      if (controller.signal.aborted) return
       if (scanError instanceof ScanCancelledError) {
         if (scanError.scan) {
           latestScanRef.current = scanError.scan
           setActiveScan(scanError.scan)
-        } else {
-          const currentScan = getLatestScan()
-          if (currentScan && currentScan.status !== "cancelled") {
-            const cancelledCurrentScan: SavedScanDetail = {
-              ...currentScan,
-              status: "cancelled",
-            }
-            latestScanRef.current = cancelledCurrentScan
-            setActiveScan(cancelledCurrentScan)
+          if (scanError.scan.pages_scanned > 0 || scanError.scan.issues.length > 0) {
+            setResult(mapSavedScanToScanResponse(scanError.scan))
           }
         }
         setProgressText(SCAN_CANCELLED_PROGRESS_TEXT)
@@ -232,11 +234,14 @@ export function useDashboardScan() {
         scanError instanceof Error
           ? scanError.message
           : "Unexpected error while scanning."
-      setError(message)
-      setProgress(0)
-      setProgressText("Scan failed - check the URL and try again")
-      setProgressState("error")
       const terminalScan = getLatestScan()
+      setError(message)
+      setProgressState("error")
+      if (pendingScanId && terminalScan?.status !== "error") {
+        setProgressText("Could not check scan status. See Scan History.")
+        return
+      }
+      setProgressText("Scan failed")
       publishTerminalNotifications(
         terminalScan,
         {
@@ -255,7 +260,7 @@ export function useDashboardScan() {
   }
 
   async function cancelScan() {
-    if (!activeScan || isCancelling) {
+    if (!activeScan || isCancelling || latestScanRef.current?.cancel_requested_at) {
       return
     }
     if (activeScan.status !== "queued" && activeScan.status !== "running") {
@@ -268,32 +273,36 @@ export function useDashboardScan() {
 
     setIsCancelling(true)
     setError("")
+    const controller = scanControllerRef.current
 
     try {
       const updatedScan = await cancelSavedScan(activeScan.id, token)
-      // A running scan is cancelled between pages, so the backend may still
-      // report `running` with a pending cancel request. Treat it as cancelled
-      // locally so the UI locks immediately and stops polling.
-      const cancelledScan: SavedScanDetail =
-        updatedScan.status === "cancelled"
-          ? updatedScan
-          : { ...updatedScan, status: "cancelled" }
-      cancelRequestedRef.current = true
-      stopProgress()
-      latestScanRef.current = cancelledScan
-      setActiveScan(cancelledScan)
-      setProgressState("cancelled")
-      setProgressText(SCAN_CANCELLED_PROGRESS_TEXT)
-      setNotifications([buildScanCancelledNotification()])
+      if (controller?.signal.aborted || controller !== scanControllerRef.current) return
+      const latestStatus = getLatestScan()?.status
+      if (latestStatus === "complete" || latestStatus === "error" || latestStatus === "cancelled") return
+      latestScanRef.current = updatedScan
+      setActiveScan(updatedScan)
+      if (updatedScan.pages_scanned > 0 || updatedScan.issues.length > 0) {
+        setResult(mapSavedScanToScanResponse(updatedScan))
+      }
+      if (updatedScan.status === "cancelled") {
+        cancelConfirmedRef.current = true
+        setProgressState("cancelled")
+        setProgressText(SCAN_CANCELLED_PROGRESS_TEXT)
+        setNotifications([buildScanCancelledNotification()])
+      } else {
+        setProgressState("waiting")
+        setProgressText(scanProgressMessage(updatedScan))
+      }
     } catch (cancelError) {
+      if (controller?.signal.aborted || controller !== scanControllerRef.current) return
       // The scan may have finished between the click and the request; let the
       // poll loop settle on its terminal state instead of forcing a cancel.
-      cancelRequestedRef.current = false
       setError(
         cancelError instanceof Error ? cancelError.message : "Failed to cancel the scan."
       )
     } finally {
-      setIsCancelling(false)
+      if (controller === scanControllerRef.current) setIsCancelling(false)
     }
   }
 
@@ -316,7 +325,9 @@ export function useDashboardScan() {
     setError("")
     try {
       const updatedScan = await removeScanQueuePage(activeScan.id, pageUrl, token)
-      setActiveScan(updatedScan)
+      if (latestScanRef.current?.id === updatedScan.id && !latestScanRef.current.cancel_requested_at) {
+        setActiveScan(updatedScan)
+      }
     } catch (queueError) {
       setError(
         queueError instanceof Error
@@ -341,7 +352,9 @@ export function useDashboardScan() {
     setError("")
     try {
       const updatedScan = await prioritizeScanQueuePage(activeScan.id, pageUrl, token)
-      setActiveScan(updatedScan)
+      if (latestScanRef.current?.id === updatedScan.id && !latestScanRef.current.cancel_requested_at) {
+        setActiveScan(updatedScan)
+      }
     } catch (queueError) {
       setError(
         queueError instanceof Error
@@ -355,6 +368,7 @@ export function useDashboardScan() {
 
   const canCancel =
     isScanning &&
+    !activeScan?.cancel_requested_at &&
     (activeScan?.status === "queued" || activeScan?.status === "running")
 
   return {
@@ -377,6 +391,20 @@ export function useDashboardScan() {
     removeQueuedPage,
     prioritizeQueuedPage,
   }
+}
+
+function scanProgressMessage(scan: SavedScanDetail): string {
+  if (scan.cancel_requested_at) return "Cancellation requested. Waiting for the scan to stop."
+  if (scan.status === "queued") {
+    return scan.worker_attempts > 0
+      ? "Scan interrupted. Waiting to retry."
+      : "Scan queued. Waiting for a worker."
+  }
+  const page = scan.current_page_url ? ` · Scanning ${shortenUrl(scan.current_page_url)}` : ""
+  if (scan.worker_attempts > 1) {
+    return `Retrying scan · Attempt ${scan.worker_attempts} of ${scan.max_worker_attempts}${page}`
+  }
+  return `Scan running${page}`
 }
 
 function shortenUrl(pageUrl: string): string {

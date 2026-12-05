@@ -5,10 +5,11 @@ import { makeSavedScanDetail } from "@/test/saved-scan-fixtures"
 
 describe("mapSavedScanToReportData", () => {
   it.each([
-    ["queued", "Queued"], ["running", "Running"], ["error", "Scan failed"],
-    ["cancelled", "Scan cancelled"], ["complete", "Not scanned"],
-  ] as const)("shows the state of a %s scan without page evidence", (status, label) => {
-    const scan = makeSavedScanDetail({ status, issues: [], pages_scanned: 0, pages_skipped: 0,
+    ["queued", 0, "Queued"], ["queued", 1, "Waiting to retry"],
+    ["running", 1, "Running"], ["running", 2, "Retrying"], ["error", 3, "Scan failed"],
+    ["cancelled", 1, "Scan cancelled"], ["complete", 1, "Not scanned"],
+  ] as const)("shows %s on attempt %i without page evidence", (status, workerAttempts, label) => {
+    const scan = makeSavedScanDetail({ status, worker_attempts: workerAttempts, issues: [], pages_scanned: 0, pages_skipped: 0,
       scanned_page_urls: [], skipped_page_urls: [], summary: { total_issues: 0, high: 0, medium: 0, low: 0 } })
     expect(mapSavedScanToReportData(scan)).toMatchObject({
       meta: { score: null, status: label, wcagLevel: "Not recorded" }, pagesData: [],

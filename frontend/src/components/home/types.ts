@@ -1,6 +1,6 @@
 export type IssueSeverity = "high" | "medium" | "low"
 
-export type ProgressState = "idle" | "active" | "done" | "error" | "cancelled"
+export type ProgressState = "idle" | "active" | "waiting" | "done" | "error" | "cancelled"
 
 export type ScanIssue = {
   rule_id: string

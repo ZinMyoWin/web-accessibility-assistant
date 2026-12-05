@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { SavedScanListItem } from "@/lib/saved-scans"
+import { scanStatusLabel } from "@/lib/scan-status"
 
 export interface ScanHistoryRowProps {
   scan: SavedScanListItem
@@ -42,7 +43,7 @@ export function ScanHistoryRow({ scan, isSelected, compareMode, isCompareSelecte
         )}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            <Badge variant={scan.status === "complete" ? "minor" : scan.status === "error" ? "critical" : "outline"} className="capitalize">{scan.status}</Badge>
+            <Badge variant={scan.status === "complete" ? "minor" : scan.status === "error" ? "critical" : "outline"}>{scanStatusLabel(scan)}</Badge>
             <span className="text-xs text-muted-foreground">{modeLabel}</span>
           </div>
           <Link href={`/issues?scanId=${scan.id}`} className="mt-3 inline-block max-w-full break-all rounded-sm text-[15px] font-semibold text-foreground underline-offset-4 hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">{scan.url}</Link>
@@ -51,14 +52,13 @@ export function ScanHistoryRow({ scan, isSelected, compareMode, isCompareSelecte
             <span className="flex items-center gap-1.5"><FileText aria-hidden="true" className="size-3.5" />{scan.pages_scanned} pages scanned{scan.pages_skipped > 0 ? ` · ${scan.pages_skipped} skipped` : ""}</span>
           </div>
           {scan.error_message && <p className="mt-3 text-sm text-severity-critical-text">{scan.error_message}</p>}
-          {(scan.status === "queued" || scan.status === "running") && <p className="mt-3 text-sm text-muted-foreground">{scan.status === "queued" ? "Queued for scan worker" : "Scan in progress"} · Results pending</p>}
+          {scan.status === "queued" && scan.worker_attempts > 0 && <p className="mt-3 text-sm text-muted-foreground">The previous attempt was interrupted.</p>}
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            {scan.status === "complete" && <>
+            {(scan.status === "complete" || scan.summary.total_issues > 0) && <>
               <Badge variant="high">{scan.summary.high} high</Badge>
               <Badge variant="medium">{scan.summary.medium} medium</Badge>
               <Badge variant="low">{scan.summary.low} low</Badge>
             </>}
-            {scan.status === "cancelled" && <span className="text-sm text-muted-foreground">No results · Scan cancelled</span>}
           </div>
         </div>
         <div className="shrink-0 text-right">

@@ -31,6 +31,7 @@ export const severityValueClass: Record<IssueSeverity, string> = {
 export const progressStateClass: Record<ProgressState, string> = {
   idle: "text-muted-foreground",
   active: "text-primary",
+  waiting: "text-muted-foreground font-medium",
   done: "text-accent-foreground font-medium",
   error: "text-destructive",
   cancelled: "text-muted-foreground font-medium",

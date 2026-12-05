@@ -159,9 +159,11 @@ def run_axe_core(
 
     tag_values = build_axe_tag_values(wcag_standard, include_best_practices)
     tag_values_json = json.dumps(tag_values)
+    # Keep all violation nodes and limit detail for results the scanner discards.
     raw_results = page.evaluate(
         f"""
         () => axe.run(document, {{
+            resultTypes: ['violations'],
             runOnly: {{
                 type: 'tag',
                 values: {tag_values_json}

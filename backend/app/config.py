@@ -19,6 +19,14 @@ SCAN_EXECUTION_MODE_BACKGROUND = "background"
 SCAN_EXECUTION_MODE_WORKER = "worker"
 
 
+def get_scan_worker_stale_after_seconds() -> int:
+    raw_value = os.getenv("SCAN_WORKER_STALE_AFTER_SECONDS", "").strip()
+    try:
+        return max(int(raw_value), 30)
+    except ValueError:
+        return 300
+
+
 def get_allowed_origins() -> list[str]:
     origins = list(LOCAL_CORS_ORIGINS)
 

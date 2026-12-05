@@ -554,19 +554,19 @@ The current multi-page scan flow is:
 5. Issues are tagged with their affected `page_url` and locator metadata.
 6. When crawl memory is enabled, discovered internal URLs that were previously scanned by the same user on the same domain are skipped (single column-only lookup).
 7. The scan-worker claims the queued row, marks it `status="running"`, and increments worker attempt metadata.
-8. As links are discovered, the worker persists `current_page_url`, `queued_page_urls`, `excluded_page_urls`, scanned URLs, skipped URLs, heartbeat timestamps, and the issues found so far (append-only writes for new issues, with replacement only on the final authoritative completion write, so retries never duplicate records).
-9. The dashboard polls the lightweight scan status, streams partial per-page issues and summary counts into the results view while later pages are still being scanned, shows the current queue, and can call queue-control routes to remove or prioritize waiting pages.
+8. As links are discovered, the worker saves queue state, scanned and skipped URLs, heartbeat timestamps, and findings. A retry replaces findings for each page it finishes revisiting and keeps findings for untouched pages. The writes happen in one transaction so a cancellation or worker exit leaves a consistent saved result.
+9. The dashboard polls lightweight scan status and shows partial findings while the crawl runs. During a retry the status can include the latest issue ID, which tells the dashboard when it should fetch updated findings even if the count stayed the same.
 10. Every page consumes the bounded render-wait configuration, and the whole crawl is capped by the `SCAN_MAX_SECONDS` time budget.
-11. If a worker stops updating heartbeat data, stale-job recovery requeues the scan while attempts remain or marks it failed after max attempts.
+11. A separate heartbeat task refreshes the claim while the worker is busy with a page. If no progress arrives, heartbeat updates pause after the longer of the stale threshold and twice the page timeout. Once the last heartbeat expires, the worker loop or an owner-scoped status read can recover the job. A row lock prevents two processes from recovering it at once. Writes from an older attempt are rejected after it loses the claim. The dashboard shows “Waiting to retry” and then “Retrying” when the next attempt starts. If the last attempt expires, recovery records a failure and keeps its saved findings.
 12. The worker updates the row to `status="complete"` with actual `mode`, `pages_scanned`, `pages_skipped`, scanned/skipped page URL lists, issue counts, and a computed score.
 13. Reports provide a selectable page list so users can inspect issues tied to each scanned page and see which pages were skipped.
 
 ### Scan cancellation lifecycle
 
 1. The dashboard shows "Cancel scan" only while the active scan is `queued` or `running`; the user confirms inline.
-2. The frontend sends `POST /scans/{scan_id}/cancel` with the session bearer token and stops polling once the request is accepted.
-3. A queued scan is marked terminal immediately (`status="cancelled"`, `completed_at`, `duration_seconds`, `error_message="Cancelled by user"`); a running scan persists `cancel_requested_at` and keeps its current status until a worker or background job observes the flag.
-4. `page_scanner.py` checks the cancel callback between pages and raises `ScanCancelled`; `scan_worker.py` also checks before claiming work and after the final page, and marks the run `cancelled` with partial issue data preserved.
+2. The frontend sends `POST /scans/{scan_id}/cancel` with the session bearer token. It keeps showing “Cancellation requested” if a delayed poll arrives with an older status, and continues polling until cancellation is confirmed.
+3. A queued scan or an expired worker claim can be cancelled immediately. A scan with a live claim keeps its running status and stores `cancel_requested_at` until the worker acknowledges the request.
+4. The scanner checks for cancellation between pages. The worker also checks before starting the crawl, and the final save checks the cancellation flag while locking the scan row. Cancelling a scan preserves saved pages and findings.
 5. Cancelled jobs are never retried and stale-job recovery never requeues them; a cancellation that loses the race to completion leaves the completed result untouched.
 6. Terminal scans return HTTP 409 from the cancel route, and another user's scan returns 404.
 7. The frontend renders the cancelled state as a neutral terminal outcome (progress text `Scan cancelled - partial results are kept below.`, a dismissible "Scan cancelled" notification, a "Cancelled" history filter and row label) rather than an error.
@@ -576,7 +576,7 @@ The current multi-page scan flow is:
 Measured before/after evidence lives in `performance-baseline.md` and `performance-results.md`; the design rationale and bottleneck ranking live in `scan-performance-analysis.md`.
 
 - **Worker browser lifecycle:** the scan-worker owns one `BrowserSession` and passes it to every job, so production scans pay no per-scan Chromium start/teardown. The session is recreated on disconnect/browser-fatal errors and recycled after `SCAN_BROWSER_MAX_JOBS` (default 250); the one-time teardown is amortised. `SCAN_BROWSER_REUSE_ENABLED=false` restores the per-scan lifecycle (used by local/direct mode and the kill switch).
-- **Per-page costs:** render waits are bounded by `SCAN_RENDER_IDLE_TIMEOUT_MS`/`SCAN_RENDER_SETTLE_MS` (default 1500/100 ms), screenshots are capped at `SCAN_MAX_SCREENSHOTS` per page, and axe-core loads from the vendored asset instead of the network.
+- **Per-page costs:** render waits are bounded by `SCAN_RENDER_IDLE_TIMEOUT_MS`/`SCAN_RENDER_SETTLE_MS` (default 1500/100 ms). Screenshots are capped at `SCAN_MAX_SCREENSHOTS` per page. The vendored axe-core asset keeps all violation nodes and limits detail for results the scanner discards, such as passing checks.
 - **Scan budget:** multi-page crawls observe `SCAN_MAX_SECONDS` (default 240 s) between pages and fail cleanly when exceeded.
 - **API read costs:** the dashboard's 2 s poll uses `include_issues=false` (1 row, O(1) payload); the full issue list is fetched only when the issue total changes or the scan terminates.
 - **DB costs:** crawl-memory lookup is one column-only SELECT, history lists batch their issue-page URLs (constant statement count), and progress publishes append only new issue rows; migration `f075` adds the supporting composite indexes.
@@ -1076,7 +1076,7 @@ Configuration is read from environment variables; secrets must not be committed.
 | `SCAN_EXECUTION_MODE` | `backend/app/config.py` | `worker` queues scans; other values use local background behavior |
 | `SCAN_WORKER_POLL_INTERVAL_SECONDS` | `backend/app/scan_worker.py` | Worker polling delay (default 0.5s) |
 | `SCAN_WORKER_REPLICAS` | `docker-compose.yml` | Number of scan-worker containers (default 1) |
-| `SCAN_WORKER_STALE_AFTER_SECONDS` | `backend/app/scan_worker.py` | Age at which a running job can be recovered |
+| `SCAN_WORKER_STALE_AFTER_SECONDS` | `backend/app/config.py` | Heartbeat age at which the API or worker can recover an expired claim (default 300s) |
 | `SCAN_WORKER_ID` | `backend/app/scan_worker.py` | Optional explicit worker identifier |
 | `FRONTEND_BASE_URL` | `backend/app/api/auth.py` | Base URL used to build reset links |
 | `PASSWORD_RESET_LOG_LINKS` | `backend/app/config.py` | Local-only switch for printing reset links |

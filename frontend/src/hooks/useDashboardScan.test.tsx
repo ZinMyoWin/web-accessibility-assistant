@@ -255,9 +255,79 @@ describe("useDashboardScan polling", () => {
     expect(requestKinds()).toEqual(["light", "full"])
     expect(result.current.progressState).toBe("error")
     expect(result.current.error).toBe("Connection timeout")
+    expect(result.current.result?.issues).toHaveLength(2)
     expect(result.current.notifications).toEqual([
       expect.objectContaining({ kind: "scan-failed", title: "Scan failed" }),
     ])
+  })
+
+  it("refreshes replacement findings on a retry even when the count stays the same", async () => {
+    const running = makeSavedScanDetail({
+      status: "running",
+      worker_attempts: 2,
+      latest_issue_id: "first-attempt-issue",
+    })
+    let currentScan = running
+    vi.mocked(fetchSavedScan).mockImplementation(async (_id, _token, options) =>
+      options?.includeIssues === false ? withoutIssues(currentScan) : currentScan
+    )
+    const { result, scanPromise } = await startScan()
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+    expect(result.current.result?.issues).toEqual(running.issues)
+
+    currentScan = {
+      ...running,
+      latest_issue_id: "retry-issue",
+      issues: [extraIssue, running.issues[1]],
+    }
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+    expect(requestKinds()).toEqual(["light", "full", "light", "full"])
+    expect(result.current.result?.issues).toEqual(currentScan.issues)
+
+    currentScan = { ...currentScan, status: "complete" }
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+    await act(async () => scanPromise())
+  })
+
+  it("shows interruption, keeps polling through retry, and retains saved findings on exhaustion", async () => {
+    const running = makeSavedScanDetail({
+      status: "running",
+      worker_attempts: 1,
+      completed_at: null,
+    })
+    let currentScan = running
+    vi.mocked(fetchSavedScan).mockImplementation(async (_id, _token, options) =>
+      options?.includeIssues === false ? withoutIssues(currentScan) : currentScan
+    )
+    const { result, scanPromise } = await startScan()
+
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+    expect(result.current.progressText).toContain("Scan running")
+    expect(result.current.result?.issues).toEqual(running.issues)
+
+    currentScan = { ...running, status: "queued", current_page_url: null }
+    await act(async () => vi.advanceTimersByTimeAsync(362_000))
+    expect(result.current.progressText).toBe("Scan interrupted. Waiting to retry.")
+    expect(result.current.progressState).toBe("waiting")
+    expect(result.current.canCancel).toBe(true)
+    expect(result.current.result?.issues).toEqual(running.issues)
+    expect(result.current.notifications).toEqual([])
+
+    currentScan = { ...running, worker_attempts: 2 }
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+    expect(result.current.progressText).toContain("Retrying scan · Attempt 2 of")
+
+    currentScan = {
+      ...currentScan,
+      status: "error",
+      error_message: "Scan worker stopped responding and retry attempts were exhausted.",
+    }
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+    await act(async () => scanPromise())
+    expect(result.current.progressText).toBe("Scan failed")
+    expect(result.current.error).toContain("retry attempts were exhausted")
+    expect(result.current.result?.issues).toEqual(running.issues)
+    expect(result.current.canCancel).toBe(false)
   })
 })
 
@@ -279,14 +349,18 @@ describe("useDashboardScan cancel", () => {
     vi.clearAllMocks()
   })
 
-  it("calls the cancel endpoint, stops polling, and keeps partial results", async () => {
-    const state: { phase: "running" | "complete" } = { phase: "running" }
-    mockPolling(state)
-    // A running scan is cancelled between pages: the backend returns the scan
-    // with the cancel request registered but the status may still be running.
-    vi.mocked(cancelSavedScan).mockResolvedValue(
-      makeSavedScanDetail({ status: "running", completed_at: null })
+  it("ignores a delayed poll after retry cancellation is accepted and shows the final partial results", async () => {
+    const waitingForCancel = makeSavedScanDetail({
+      status: "running",
+      worker_attempts: 2,
+      completed_at: null,
+      cancel_requested_at: "2026-07-12T00:00:00.000Z",
+    })
+    let currentScan: SavedScanDetail = { ...waitingForCancel, cancel_requested_at: null }
+    vi.mocked(fetchSavedScan).mockImplementation(async (_id, _token, options) =>
+      options?.includeIssues === false ? withoutIssues(currentScan) : currentScan
     )
+    vi.mocked(cancelSavedScan).mockResolvedValue(waitingForCancel)
 
     const { result, scanPromise } = await startScan()
 
@@ -296,21 +370,37 @@ describe("useDashboardScan cancel", () => {
 
     expect(result.current.canCancel).toBe(true)
     expect(result.current.activeScan?.status).toBe("running")
-    const requestsBeforeCancel = requestKinds().length
+    expect(result.current.progressText).toContain("Retrying scan")
+
+    const oldStatus = withoutIssues(currentScan)
+    let releaseOldPoll!: (value: SavedScanDetail) => void
+    const delayedPoll = new Promise<SavedScanDetail>((resolve) => {
+      releaseOldPoll = resolve
+    })
+    vi.mocked(fetchSavedScan).mockImplementationOnce(() => delayedPoll)
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+    expect(requestKinds()).toEqual(["light", "full", "light"])
 
     await act(async () => {
       await result.current.cancelScan()
     })
 
     expect(cancelSavedScan).toHaveBeenCalledWith("scan-1", "test-token")
-    expect(result.current.progressState).toBe("cancelled")
-    expect(result.current.progressText).toBe(SCAN_CANCELLED_PROGRESS_TEXT)
-    expect(result.current.notifications.map((item) => item.kind)).toEqual([
-      "scan-cancelled",
-    ])
-    expect(result.current.activeScan?.status).toBe("cancelled")
+    expect(result.current.progressText).toContain("Cancellation requested")
+    expect(result.current.activeScan?.status).toBe("running")
+    expect(result.current.canCancel).toBe(false)
+    expect(result.current.result?.issues).toHaveLength(2)
+
+    await act(async () => releaseOldPoll(oldStatus))
+    expect(result.current.progressText).toContain("Cancellation requested")
     expect(result.current.canCancel).toBe(false)
 
+    currentScan = {
+      ...waitingForCancel,
+      status: "cancelled",
+      issues: [...waitingForCancel.issues, extraIssue],
+      summary: { ...waitingForCancel.summary, total_issues: 3, low: 1 },
+    }
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000)
     })
@@ -318,10 +408,12 @@ describe("useDashboardScan cancel", () => {
       await scanPromise()
     })
 
-    // No polls are issued after the cancel request succeeds.
-    expect(requestKinds().length).toBe(requestsBeforeCancel)
+    expect(requestKinds().slice(-2)).toEqual(["light", "full"])
+    expect(result.current.progressState).toBe("cancelled")
+    expect(result.current.progressText).toBe(SCAN_CANCELLED_PROGRESS_TEXT)
+    expect(result.current.notifications.map((item) => item.kind)).toEqual(["scan-cancelled"])
     expect(result.current.isScanning).toBe(false)
-    expect(result.current.result?.summary.total_issues).toBe(2)
+    expect(result.current.result?.issues).toHaveLength(3)
   })
 
   it("shows the backend message and keeps polling when the scan already finished", async () => {

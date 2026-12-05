@@ -22,14 +22,17 @@ from app.repositories.scan_repository import (
     clear_saved_scans,
     create_scan_job,
     get_previously_scanned_page_urls_for_domain,
+    get_latest_scan_issue_id,
     get_saved_scan,
     list_saved_scans,
     prioritize_queued_scan_page,
+    recover_stale_running_scans,
     remove_queued_scan_page,
     request_scan_cancel,
     save_completed_scan,
     save_failed_scan,
     to_saved_scan_response,
+    worker_scan_is_stale,
 )
 from app.schemas.history import SavedScanListResponse, SavedScanResponse
 from app.schemas.scan import ScanPageRequest, ScanPageResponse, ScanQueuePageRequest
@@ -41,6 +44,7 @@ from app.config import (
     SCAN_EXECUTION_MODE_BACKGROUND,
     SCAN_EXECUTION_MODE_WORKER,
     get_scan_execution_mode,
+    get_scan_worker_stale_after_seconds,
 )
 from app.api.dependencies import (
     _enforce_rate_limit,
@@ -197,9 +201,16 @@ def get_scans(
     db: Session = Depends(get_db_session),
 ):
     current_user = _get_user_from_authorization_header(db, authorization)
+    user_id = current_user.id
+    if get_scan_execution_mode() == SCAN_EXECUTION_MODE_WORKER:
+        recover_stale_running_scans(
+            db,
+            stale_after_seconds=get_scan_worker_stale_after_seconds(),
+            user_id=user_id,
+        )
     return list_saved_scans(
         db,
-        user_id=current_user.id,
+        user_id=user_id,
         limit=limit,
         offset=offset,
         status=status,
@@ -222,15 +233,33 @@ def get_scan(
     db: Session = Depends(get_db_session),
 ):
     current_user = _get_user_from_authorization_header(db, authorization)
+    user_id = current_user.id
     scan_run = get_saved_scan(
         db,
         scan_id,
-        current_user.id,
+        user_id,
         include_issues=include_issues,
     )
     if scan_run is None:
         raise HTTPException(status_code=404, detail="Scan not found")
-    return to_saved_scan_response(scan_run, include_issues=include_issues)
+    if worker_scan_is_stale(scan_run):
+        recover_stale_running_scans(
+            db,
+            stale_after_seconds=get_scan_worker_stale_after_seconds(),
+            user_id=user_id,
+            scan_id=scan_id,
+        )
+        scan_run = get_saved_scan(
+            db, scan_id, user_id, include_issues=include_issues
+        )
+        if scan_run is None:
+            raise HTTPException(status_code=404, detail="Scan not found")
+    latest_issue_id = None
+    if not include_issues and (scan_run.worker_attempts or 0) > 1 and scan_run.total_issues:
+        latest_issue_id = get_latest_scan_issue_id(db, scan_id)
+    return to_saved_scan_response(
+        scan_run, include_issues=include_issues, latest_issue_id=latest_issue_id
+    )
 
 
 @router.post("/scans/{scan_id}/cancel", response_model=SavedScanResponse)
@@ -253,6 +282,11 @@ def cancel_scan(
     updated_scan = request_scan_cancel(db, scan_id, current_user.id)
     if updated_scan is None:
         raise HTTPException(status_code=404, detail="Scan not found")
+    if updated_scan.status in {"complete", "error"}:
+        raise HTTPException(
+            status_code=409,
+            detail="Scan is already finished and can no longer be cancelled.",
+        )
     return to_saved_scan_response(updated_scan)
 
 

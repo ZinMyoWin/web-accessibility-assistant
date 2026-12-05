@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button"
 import type { SavedScanDetail } from "@/lib/saved-scans"
+import { scanStatusLabel } from "@/lib/scan-status"
 
 type QueuePanelProps = {
   activeScan: SavedScanDetail | null
@@ -18,7 +19,9 @@ export function QueuePanel({
     return null
   }
 
-  const isMutable = activeScan.status === "queued" || activeScan.status === "running"
+  const isMutable =
+    !activeScan.cancel_requested_at &&
+    (activeScan.status === "queued" || activeScan.status === "running")
   const queuedPages = activeScan.queued_page_urls
   const excludedPages = activeScan.excluded_page_urls
 
@@ -39,7 +42,7 @@ export function QueuePanel({
       <div className="grid gap-3 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
         <div className="rounded-md border-[0.5px] border-border bg-muted/30 p-3">
           <div className="mb-3 text-sm font-semibold text-foreground">
-            Currently scanning
+            {scanStatusLabel(activeScan)}
           </div>
           {activeScan.current_page_url ? (
             <code className="block break-all rounded bg-background px-3 py-3 text-xs leading-relaxed text-foreground">
@@ -47,17 +50,10 @@ export function QueuePanel({
             </code>
           ) : (
             <div className="rounded bg-background px-3 py-3 text-sm leading-relaxed text-muted-foreground">
-              {activeScan.status === "queued"
-                ? "Waiting for the scan worker to claim this job."
-                : activeScan.status === "cancelled"
-                  ? "Scan cancelled before this page was reached."
-                  : "Preparing the next page."}
+              {activeScan.status === "running" && !activeScan.cancel_requested_at
+                ? "Preparing the next page."
+                : activeScan.last_error || "No page is being scanned."}
             </div>
-          )}
-          {activeScan.last_error && (
-            <p className="mt-3 text-sm text-[var(--high-text)]">
-              Last worker note: {activeScan.last_error}
-            </p>
           )}
         </div>
 

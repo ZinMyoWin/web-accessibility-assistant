@@ -11,11 +11,22 @@ from app.models.scan import ScanRun
 from app.schemas.scan import ScanIssue
 from app.repositories.scan_issue_repository import (
     append_scan_issue_records,
+    replace_page_issue_records,
 )
 from app.utils.scan_urls import (
     _normalize_crawl_memory_url,
     _unique_urls,
 )
+
+
+def get_running_scan_for_update(
+    session: Session, scan_id: UUID, worker_attempt: int | None
+) -> ScanRun | None:
+    """Lock the row and reject writes from an attempt that lost its claim."""
+    statement = select(ScanRun).where(ScanRun.id == scan_id, ScanRun.status == "running")
+    if worker_attempt is not None:
+        statement = statement.where(ScanRun.worker_attempts == worker_attempt)
+    return session.scalar(statement.with_for_update().execution_options(populate_existing=True))
 
 
 def update_scan_progress(
@@ -27,11 +38,12 @@ def update_scan_progress(
     scanned_page_urls: list[str] | None = None,
     skipped_page_urls: list[str] | None = None,
     issues: list[ScanIssue] | None = None,
+    worker_attempt: int | None = None,
+    completed_page_urls: list[str] | None = None,
 ) -> None:
-    scan_run = session.get(ScanRun, scan_id)
+    scan_run = get_running_scan_for_update(session, scan_id, worker_attempt)
     if scan_run is None:
         return
-    session.refresh(scan_run)
 
     scan_run.current_page_url = current_page_url
     if queued_page_urls is not None:
@@ -58,14 +70,26 @@ def update_scan_progress(
             not in {_normalize_crawl_memory_url(existing_url) for existing_url in ordered_urls}
         )
         scan_run.queued_page_urls = ordered_urls
+    retrying = (scan_run.worker_attempts or 0) > 1
     if scanned_page_urls is not None:
+        if retrying:
+            scanned_page_urls = [*(scan_run.scanned_page_urls or []), *scanned_page_urls]
         scan_run.scanned_page_urls = _unique_urls(scanned_page_urls)
         scan_run.pages_scanned = len(scan_run.scanned_page_urls)
     if skipped_page_urls is not None:
+        if retrying:
+            scanned_urls = set(scan_run.scanned_page_urls or [])
+            skipped_page_urls = [
+                url for url in [*(scan_run.skipped_page_urls or []), *skipped_page_urls]
+                if url not in scanned_urls
+            ]
         scan_run.skipped_page_urls = _unique_urls(skipped_page_urls)
         scan_run.pages_skipped = len(scan_run.skipped_page_urls)
     if issues is not None:
-        append_scan_issue_records(session, scan_run, issues)
+        if not retrying:
+            append_scan_issue_records(session, scan_run, issues)
+        elif completed_page_urls:
+            replace_page_issue_records(session, scan_run, set(completed_page_urls), issues)
     scan_run.heartbeat_at = datetime.now(UTC)
     session.commit()
 
@@ -85,7 +109,10 @@ def remove_queued_scan_page(
     url: str,
 ) -> ScanRun | None:
     scan_run = session.scalar(
-        select(ScanRun).where(ScanRun.id == scan_id, ScanRun.user_id == user_id)
+        select(ScanRun)
+        .where(ScanRun.id == scan_id, ScanRun.user_id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if scan_run is None:
         return None
@@ -101,7 +128,6 @@ def remove_queued_scan_page(
     excluded_urls = _unique_urls([*(scan_run.excluded_page_urls or []), normalized_url])
     scan_run.queued_page_urls = queued_urls
     scan_run.excluded_page_urls = excluded_urls
-    scan_run.heartbeat_at = datetime.now(UTC)
     session.commit()
     session.refresh(scan_run)
     return scan_run
@@ -114,7 +140,10 @@ def prioritize_queued_scan_page(
     url: str,
 ) -> ScanRun | None:
     scan_run = session.scalar(
-        select(ScanRun).where(ScanRun.id == scan_id, ScanRun.user_id == user_id)
+        select(ScanRun)
+        .where(ScanRun.id == scan_id, ScanRun.user_id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if scan_run is None:
         return None
@@ -142,7 +171,6 @@ def prioritize_queued_scan_page(
             if _normalize_crawl_memory_url(existing_url) != normalized_url
         ],
     ]
-    scan_run.heartbeat_at = datetime.now(UTC)
     session.commit()
     session.refresh(scan_run)
     return scan_run

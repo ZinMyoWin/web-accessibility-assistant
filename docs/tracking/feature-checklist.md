@@ -86,6 +86,8 @@ Update this checklist whenever a feature is added, removed, or materially change
 - [x] In-process background jobs for bounded multi-page scans
 - [x] Dedicated scan-worker service for queued single-page and multi-page scans
 - [x] Worker retry policy and stale-job recovery
+- [x] The dashboard and scan history show interrupted scans waiting to retry, active retries, and final failure. Saved partial findings survive retry exhaustion and cancellation.
+- [x] Slow pages receive worker heartbeats while analysis runs. A retry refreshes findings for rechecked pages, and a delayed poll cannot undo a pending cancellation in the dashboard.
 - [x] Persist current page, queued page URLs, and user-excluded queue URLs for running scans
 - [x] Shared Chromium browser session reused across all pages in a scan job
 - [x] Screenshot capture deduplicated per element selector with concurrent Cloudinary uploads
@@ -231,6 +233,7 @@ Update this checklist whenever a feature is added, removed, or materially change
 - [x] Configurable render waits (`SCAN_RENDER_IDLE_TIMEOUT_MS`, `SCAN_RENDER_SETTLE_MS`)
 - [x] Screenshot capture cap per page (`SCAN_MAX_SCREENSHOTS`)
 - [x] Vendored, pinned axe-core asset with worker-startup warm cache (`AXE_SCRIPT_PATH`, CDN fallback only)
+- [x] axe-core keeps full node details for violations and limits unused results to reduce peak scanning memory
 - [x] Per-scan phase timings on scan responses and structured `scan_timing` worker log lines
 - [x] Multi-page scan time budget (`SCAN_MAX_SECONDS`)
 - [x] SSRF hardening: scheme/credential/length validation, optional private-target blocking, post-redirect final-URL revalidation (`SCAN_ALLOW_PRIVATE_TARGETS`)

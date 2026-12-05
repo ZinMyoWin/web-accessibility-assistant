@@ -246,13 +246,13 @@ def _scan_multiple_pages(
         )
         queued_pages.extend(next_queue)
         queued_pages = _apply_queue_control(queued_pages, queue_control)
-        _publish_queue_state(
-            queue_control,
-            current_page_url=None,
-            queued_pages=queued_pages,
-            scanned_pages=scanned_pages,
-            skipped_urls=skipped_urls,
-        )
+    _publish_queue_state(
+        queue_control,
+        current_page_url=None,
+        queued_pages=queued_pages,
+        scanned_pages=scanned_pages,
+        skipped_urls=skipped_urls,
+    )
 
     while queued_pages and len(scanned_pages) < options.page_limit:
         _raise_if_cancelled(queue_control)

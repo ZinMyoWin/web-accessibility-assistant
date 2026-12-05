@@ -39,4 +39,5 @@ class SavedScanListResponse(BaseModel):
 
 
 class SavedScanResponse(SavedScanListItem):
+    latest_issue_id: str | None = None
     issues: list[ScanIssue] = Field(default_factory=list)

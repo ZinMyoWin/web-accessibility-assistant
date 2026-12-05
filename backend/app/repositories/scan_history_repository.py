@@ -156,41 +156,41 @@ def to_saved_scan_response(
     scan_run: ScanRun,
     *,
     include_issues: bool = True,
+    latest_issue_id: UUID | None = None,
 ) -> SavedScanResponse:
     """Map a scan run to the detail response.
 
-    ``include_issues=False`` keeps the exact same response shape but returns an
-    empty ``issues`` list without touching the issue rows at all; it backs the
-    lightweight ``GET /scans/{scan_id}?include_issues=false`` polling path.
+    Lightweight status responses omit issue rows. During a retry they can
+    include the latest issue ID so equal-count replacements are visible.
     """
+    issue_rows = scan_run.issues if include_issues else []
+    if issue_rows and (scan_run.worker_attempts or 0) > 1:
+        latest_issue_id = issue_rows[-1].id
     return SavedScanResponse(
         **to_saved_scan_list_item(
             scan_run,
             issue_page_urls=None if include_issues else [],
         ).model_dump(),
-        issues=(
-            [
-                ScanIssue(
-                    rule_id=issue.rule_id,
-                    severity=issue.severity,
-                    element=issue.element,
-                    message=issue.message,
-                    recommendation=issue.recommendation,
-                    line=issue.line,
-                    column=issue.column,
-                    source_hint=issue.source_hint,
-                    dom_path=issue.dom_path,
-                    text_preview=issue.text_preview,
-                    screenshot_data_url=issue.screenshot_data_url,
-                    page_url=issue.page_url,
-                    wcag_criteria=issue.wcag_criteria,
-                    source=issue.source,
-                )
-                for issue in scan_run.issues
-            ]
-            if include_issues
-            else []
-        ),
+        latest_issue_id=str(latest_issue_id) if latest_issue_id else None,
+        issues=[
+            ScanIssue(
+                rule_id=issue.rule_id,
+                severity=issue.severity,
+                element=issue.element,
+                message=issue.message,
+                recommendation=issue.recommendation,
+                line=issue.line,
+                column=issue.column,
+                source_hint=issue.source_hint,
+                dom_path=issue.dom_path,
+                text_preview=issue.text_preview,
+                screenshot_data_url=issue.screenshot_data_url,
+                page_url=issue.page_url,
+                wcag_criteria=issue.wcag_criteria,
+                source=issue.source,
+            )
+            for issue in issue_rows
+        ],
     )
 
 

@@ -1,5 +1,34 @@
 # Implementation Log
 
+## 2026-12-05 - Worker memory and interrupted scans
+
+### What changed
+
+- The scanner requests full axe-core details for violations. The dashboard and scan history show when a worker is active, a scan is waiting to retry, a retry is active, or all attempts have failed.
+- The scan API can recover an expired worker claim during status reads. A live worker refreshes its claim during slow page analysis, and renewals pause if the worker stays quiet past its renewal window.
+- A retry updates findings for each page it finishes revisiting and keeps saved findings for untouched pages. Once the server accepts a cancellation request, the dashboard keeps showing it through any delayed status response.
+
+### Why
+
+The worker was killed on a single-page scan before it could save the page. The dashboard kept showing “Running” when it could only see the expired worker's last saved status. Retrying also used to delete findings from previously saved pages.
+
+### How it was verified
+
+The existing local worker image ran one synthetic page with 2,500 labeled fields and 12 failing buttons, an in-memory database, and a 512 MiB container cap. The container had no external network. Memory readings included the worker, Chromium, and the rest of the container.
+
+| Version | Screenshots | Peak memory | Outcome |
+| --- | --- | --- | --- |
+| Original | Default | 512.0 MiB | Out-of-memory kill during axe-core, before the page was saved |
+| Original | Off | 512.0 MiB | Out-of-memory kill in the paired run. An earlier run completed at 414.5 MiB. |
+| Fixed | Default | 432.8 and 435.7 MiB | Both runs saved one page, 12 findings, and nine distinct screenshots |
+| Fixed | Off | 380.8 MiB | Saved the same 12 findings |
+
+A separate local PostgreSQL exercise killed three real worker processes and verified that polling requeues an expired attempt, that a new worker can claim it, and that the last interruption is saved as a failure with the first attempt's findings still present. Backend and frontend regressions cover those transitions and cancellation. The measurements apply to the local fixture. Production behavior remains unverified.
+
+The follow-up regression tests hold a worker inside a slow page until its heartbeat renews, cancel a retry after it replaces one page's findings, and deliver an older poll after cancellation is accepted. A separate dashboard test checks that replacement findings arrive even when the total stays the same.
+
+The slow-worker and cancelled-retry checks also passed against isolated PostgreSQL. A fresh pair of runs of the dense page under the 512 MiB cap completed with the same 12 findings. Both runs reached the cap without an out-of-memory kill, so the earlier peak readings should not be treated as guaranteed headroom.
+
 ## 2026-12-04 - Saved scans and local MCP verification
 
 Reports use the recorded scan state, scanned pages and saved WCAG setting. Legacy scans without a recorded setting display "Not recorded". The Issues page opens a linked scan outside the most recent 50 and can sort individual findings by the number of distinct pages with the same rule. Focused tests cover the report mapper, issue hook and scan repository.

@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -18,6 +18,10 @@ from app.repositories.repair_suggestion_repository import (
     build_repair_suggestion_groups,
     save_repair_suggestion,
 )
+from app.repositories.scan_repository import claim_next_queued_scan, mark_scan_cancelled
+from app.schemas.scan import ScanIssue
+from app.services.scan_jobs import _build_queue_control
+from app.services.scanning.types import CrawlQueueState
 
 AUTH_HEADERS = {"Authorization": "Bearer test-token"}
 
@@ -243,6 +247,7 @@ def test_cancel_running_scan_sets_cancel_flag_without_finishing(api):
         completed=False,
         score=None,
         worker_attempts=1,
+        heartbeat_at=datetime.now(UTC),
         current_page_url="https://example.com/about",
     )
 
@@ -256,6 +261,137 @@ def test_cancel_running_scan_sets_cancel_flag_without_finishing(api):
     session.refresh(scan_run)
     assert scan_run.status == "running"
     assert scan_run.cancel_requested_at is not None
+
+
+def test_status_poll_recovers_an_interrupted_worker_and_finishes_exhausted_retry(api, monkeypatch):
+    client, session, user = api
+    monkeypatch.setenv("SCAN_WORKER_STALE_AFTER_SECONDS", "30")
+    stale = datetime.now(UTC) - timedelta(seconds=31)
+    scan = _create_scan(
+        session, user, status="running", completed=False, worker_attempts=1,
+        max_worker_attempts=2, heartbeat_at=stale, current_page_url="https://example.com/about",
+        total_issues=1, high_count=1, mode="single",
+    )
+    _add_issue(session, scan, 1)
+    scan_url = f"/scans/{scan.id}"
+
+    waiting = client.get(scan_url, headers=AUTH_HEADERS, params={"include_issues": "false"})
+    assert waiting.status_code == 200
+    assert waiting.json()["status"] == "queued"
+    assert waiting.json()["worker_attempts"] == 1
+    assert waiting.json()["current_page_url"] is None
+    assert waiting.json()["summary"]["total_issues"] == 1
+    assert waiting.json()["issues"] == []
+
+    retry = claim_next_queued_scan(session, worker_id="fixture-worker")
+    assert retry is not None
+    active = client.get(scan_url, headers=AUTH_HEADERS).json()
+    assert active["status"] == "running"
+    assert active["worker_attempts"] == 2
+    assert len(active["issues"]) == 1
+
+    retry.heartbeat_at = stale
+    session.commit()
+    failed = client.get(scan_url, headers=AUTH_HEADERS).json()
+    assert failed["status"] == "error"
+    assert "retry attempts were exhausted" in failed["error_message"]
+    assert failed["pages_scanned"] == 2
+    assert failed["issues"] == active["issues"]
+    session.refresh(retry)
+    assert retry.status == "error"
+    assert retry.worker_id is None
+    assert retry.heartbeat_at is None
+
+
+def test_cancel_interrupted_worker_keeps_saved_findings_without_requeueing(api):
+    client, session, user = api
+    scan = _create_scan(
+        session, user, status="running", completed=False, worker_attempts=1,
+        heartbeat_at=datetime(2026, 1, 1, tzinfo=UTC), total_issues=1, high_count=1,
+    )
+    _add_issue(session, scan, 1)
+
+    response = client.post(f"/scans/{scan.id}/cancel", headers=AUTH_HEADERS)
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "cancelled"
+    assert len(response.json()["issues"]) == 1
+    assert session.get(ScanRun, scan.id).status == "cancelled"
+
+
+def test_cancelling_live_retry_keeps_new_findings_and_pages_not_revisited(api):
+    client, session, user = api
+    root = "https://example.com"
+    about = f"{root}/about"
+    scan = _create_scan(
+        session, user, status="queued", completed=False, worker_attempts=1,
+        total_issues=2, high_count=2,
+    )
+    _add_issue(session, scan, 1, rule_id="old-root-check", page_url=root)
+    _add_issue(session, scan, 2, rule_id="saved-about-check", page_url=about)
+    claimed = claim_next_queued_scan(session, worker_id="fixture-retry")
+    assert claimed is not None and claimed.worker_attempts == 2
+    scan_url = f"/scans/{scan.id}"
+
+    def poll():
+        response = client.get(scan_url, headers=AUTH_HEADERS, params={"include_issues": "false"})
+        assert response.status_code == 200
+        return response.json()
+
+    before = poll()
+    state = CrawlQueueState(
+        current_page_url=None, queued_page_urls=[about], scanned_page_urls=[root],
+        skipped_page_urls=[], issues=(ScanIssue(
+            rule_id="new-root-check", severity="medium", element="button",
+            message="New finding on the root page", recommendation="Add a label", page_url=root,
+        ),),
+    )
+    control = _build_queue_control(session, scan.id, worker_attempt=2)
+    control.publish(state)
+    updated = poll()
+    assert updated["latest_issue_id"] != before["latest_issue_id"]
+    assert updated["issues"] == []
+    assert updated["summary"] == {"total_issues": 2, "high": 1, "medium": 1, "low": 0}
+    control.publish(state)
+    assert poll()["latest_issue_id"] == updated["latest_issue_id"]
+
+    requested = client.post(f"{scan_url}/cancel", headers=AUTH_HEADERS)
+    assert requested.status_code == 200
+    assert requested.json()["status"] == "running"
+    assert control.should_cancel()
+    mark_scan_cancelled(session, scan.id, worker_attempt=2)
+
+    cancelled = client.get(scan_url, headers=AUTH_HEADERS).json()
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["scanned_page_urls"] == [root, about]
+    assert cancelled["latest_issue_id"] == updated["latest_issue_id"]
+    assert {issue["rule_id"] for issue in cancelled["issues"]} == {
+        "new-root-check", "saved-about-check",
+    }
+
+
+def test_scan_history_recovers_only_owned_expired_worker_jobs(api, monkeypatch):
+    client, session, owner = api
+    other = _create_user(session, email_prefix="other")
+    monkeypatch.setenv("SCAN_EXECUTION_MODE", "worker")
+    expired = datetime(2026, 1, 1, tzinfo=UTC)
+    owned = _create_scan(
+        session, owner, status="running", completed=False, worker_attempts=1, heartbeat_at=expired
+    )
+    background = _create_scan(session, owner, status="running", completed=False)
+    unrelated = _create_scan(
+        session, other, status="running", completed=False, worker_attempts=1, heartbeat_at=expired
+    )
+
+    response = client.get("/scans", headers=AUTH_HEADERS)
+
+    assert response.status_code == 200
+    assert {item["id"]: item["status"] for item in response.json()["items"]} == {
+        str(owned.id): "queued",
+        str(background.id): "running",
+    }
+    session.refresh(unrelated)
+    assert unrelated.status == "running"
 
 
 def test_cancel_terminal_scan_returns_409(api):

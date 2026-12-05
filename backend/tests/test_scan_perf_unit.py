@@ -171,6 +171,7 @@ def _fake_scan_run(**overrides) -> SimpleNamespace:
         "id": uuid4(),
         "requested_url": "https://example.com",
         "scan_options": {"mode": "single"},
+        "worker_attempts": 1,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -240,7 +241,7 @@ def test_worker_reuses_same_browser_session_across_two_jobs(monkeypatch):
         return _fake_scan_result()
 
     monkeypatch.setattr(scan_worker, "scan_page", fake_scan_page)
-    monkeypatch.setattr(scan_worker, "is_scan_cancel_requested", lambda _db, _sid: False)
+    monkeypatch.setattr(scan_worker, "is_scan_cancel_requested", lambda _db, _sid, **_kwargs: False)
     monkeypatch.setattr(scan_worker, "complete_running_scan", lambda *_a, **_k: None)
 
     manager = scan_worker.WorkerBrowserManager(

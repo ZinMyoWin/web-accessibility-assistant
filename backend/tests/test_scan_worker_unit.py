@@ -27,7 +27,7 @@ def test_worker_queue_control_publishes_partial_issues(monkeypatch):
         message="Image is missing an alt attribute.",
         recommendation="Add alt text.",
     )
-    control = scan_worker._build_queue_control(object(), uuid4())
+    control = scan_worker._build_queue_control(object(), uuid4(), worker_attempt=2)
 
     control.publish(
         CrawlQueueState(
@@ -41,3 +41,4 @@ def test_worker_queue_control_publishes_partial_issues(monkeypatch):
 
     assert captured["scanned_page_urls"] == ["https://example.com"]
     assert captured["issues"] == [issue]
+    assert captured["worker_attempt"] == 2

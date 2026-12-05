@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
-from sqlalchemy import Select, or_, select
+from sqlalchemy import Select, or_, select, update
 from sqlalchemy.orm import Session
 
+from app.config import get_scan_worker_stale_after_seconds
 from app.models.scan import ScanRun
 from app.schemas.scan import ScanPageResponse
 from app.services import metrics
@@ -24,11 +25,12 @@ from app.repositories.scan_history_repository import (
 from app.repositories.scan_issue_repository import (
     _apply_issue_summary_counts,
     _build_issue_record,
-    _discard_partial_issue_records,
     _replace_scan_issue_records,
     append_scan_issue_records,
+    get_latest_scan_issue_id,
 )
 from app.repositories.scan_queue_repository import (
+    get_running_scan_for_update,
     get_scan_queue_state,
     prioritize_queued_scan_page,
     remove_queued_scan_page,
@@ -172,13 +174,6 @@ def claim_next_queued_scan(session: Session, *, worker_id: str | None = None) ->
 
     now = datetime.now(UTC)
     previous_attempts = scan_run.worker_attempts or 0
-    if previous_attempts >= 1:
-        # A retried scan restarts the crawl from the beginning. Partial issue
-        # rows persisted by the previous attempt must be discarded so the new
-        # attempt can append its cumulative issue list from position 1 (and so
-        # retries never duplicate issue rows).
-        _discard_partial_issue_records(session, scan_run)
-
     scan_run.status = "running"
     scan_run.worker_attempts = previous_attempts + 1
     scan_run.worker_id = worker_id
@@ -191,16 +186,60 @@ def claim_next_queued_scan(session: Session, *, worker_id: str | None = None) ->
     return scan_run
 
 
+def worker_scan_is_stale(scan_run: ScanRun) -> bool:
+    if scan_run.status != "running" or not scan_run.worker_attempts:
+        return False
+    heartbeat = scan_run.heartbeat_at
+    if heartbeat is None:
+        return True
+    # SQLite test data can return naive UTC timestamps.
+    if heartbeat.tzinfo is None:
+        heartbeat = heartbeat.replace(tzinfo=UTC)
+    return heartbeat < _stale_worker_cutoff(get_scan_worker_stale_after_seconds())
+
+
+def refresh_worker_heartbeat(session: Session, scan_id: UUID, worker_attempt: int) -> bool:
+    """Renew only the currently running attempt, without rewriting progress."""
+    refreshed = session.execute(
+        update(ScanRun)
+        .where(
+            ScanRun.id == scan_id,
+            ScanRun.status == "running",
+            ScanRun.worker_attempts == worker_attempt,
+        )
+        .values(heartbeat_at=datetime.now(UTC))
+        .returning(ScanRun.id)
+    ).scalar_one_or_none()
+    session.commit()
+    return refreshed is not None
+
+
+def _stale_worker_cutoff(stale_after_seconds: int) -> datetime:
+    return datetime.now(UTC) - timedelta(seconds=stale_after_seconds)
+
+
 def recover_stale_running_scans(
     session: Session,
     *,
     stale_after_seconds: int,
+    user_id: UUID | None = None,
+    scan_id: UUID | None = None,
 ) -> int:
-    stale_before = datetime.now(UTC) - timedelta(seconds=stale_after_seconds)
-    statement = select(ScanRun).where(
-        ScanRun.status == "running",
-        or_(ScanRun.heartbeat_at.is_(None), ScanRun.heartbeat_at < stale_before),
+    stale_before = _stale_worker_cutoff(stale_after_seconds)
+    statement = (
+        select(ScanRun)
+        .where(
+            ScanRun.status == "running",
+            ScanRun.worker_attempts > 0,
+            or_(ScanRun.heartbeat_at.is_(None), ScanRun.heartbeat_at < stale_before),
+        )
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
     )
+    if user_id is not None:
+        statement = statement.where(ScanRun.user_id == user_id)
+    if scan_id is not None:
+        statement = statement.where(ScanRun.id == scan_id)
 
     recovered_count = 0
     for scan_run in session.scalars(statement).all():
@@ -212,6 +251,10 @@ def recover_stale_running_scans(
             continue
         attempts = scan_run.worker_attempts or 0
         max_attempts = scan_run.max_worker_attempts or 3
+        scan_run.current_page_url = None
+        scan_run.worker_id = None
+        scan_run.locked_at = None
+        scan_run.heartbeat_at = None
         if attempts >= max_attempts:
             scan_run.status = "error"
             scan_run.completed_at = datetime.now(UTC)
@@ -219,19 +262,12 @@ def recover_stale_running_scans(
                 scan_run.started_at,
                 scan_run.completed_at,
             )
-            scan_run.error_message = (
-                scan_run.last_error
-                or "Scan worker stopped responding and retry attempts were exhausted."
+            scan_run.error_message = scan_run.last_error = (
+                "Scan worker stopped responding and retry attempts were exhausted."
             )
-            scan_run.current_page_url = None
-            scan_run.queued_page_urls = scan_run.queued_page_urls or []
             _record_scan_terminal_status("error")
         else:
             scan_run.status = "queued"
-            scan_run.current_page_url = None
-            scan_run.worker_id = None
-            scan_run.locked_at = None
-            scan_run.heartbeat_at = None
             scan_run.last_error = "Scan worker stopped responding; job was requeued."
         recovered_count += 1
 
@@ -249,10 +285,13 @@ def complete_running_scan(
     *,
     result: ScanPageResponse,
     completed_at: datetime,
+    worker_attempt: int | None = None,
 ) -> ScanRun | None:
-    scan_run = session.get(ScanRun, scan_id)
+    scan_run = get_running_scan_for_update(session, scan_id, worker_attempt)
     if scan_run is None:
         return None
+    if _is_cancel_pending(scan_run):
+        return mark_scan_cancelled(session, scan_id, worker_attempt=worker_attempt)
 
     duration_seconds = _duration_seconds(scan_run.started_at, completed_at)
 
@@ -321,8 +360,9 @@ def retry_or_fail_running_scan(
     *,
     error_message: str,
     failed_at: datetime,
+    worker_attempt: int | None = None,
 ) -> ScanRun | None:
-    scan_run = session.get(ScanRun, scan_id)
+    scan_run = get_running_scan_for_update(session, scan_id, worker_attempt)
     if scan_run is None:
         return None
     if _is_cancel_pending(scan_run):
@@ -410,19 +450,22 @@ def request_scan_cancel(
     scan_id: UUID,
     user_id: UUID,
 ) -> ScanRun | None:
-    """Cancel a queued scan or ask a running one to stop between pages.
+    """Cancel a queued or stale scan or ask a live one to stop between pages.
 
     Returns ``None`` when the scan does not exist for this user. Terminal scans
     are returned unchanged so callers can decide the HTTP status.
     """
     scan_run = session.scalar(
-        select(ScanRun).where(ScanRun.id == scan_id, ScanRun.user_id == user_id)
+        select(ScanRun)
+        .where(ScanRun.id == scan_id, ScanRun.user_id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if scan_run is None:
         return None
 
     requested_at = datetime.now(UTC)
-    if scan_run.status == "queued":
+    if scan_run.status == "queued" or worker_scan_is_stale(scan_run):
         scan_run.cancel_requested_at = requested_at
         _apply_cancelled_state(scan_run, requested_at)
     elif scan_run.status == "running":
@@ -437,24 +480,35 @@ def request_scan_cancel(
     return scan_run
 
 
-def is_scan_cancel_requested(session: Session, scan_id: UUID) -> bool:
-    """Return True when the user has asked this scan to stop."""
-    statement = select(ScanRun.cancel_requested_at, ScanRun.status).where(ScanRun.id == scan_id)
+def is_scan_cancel_requested(
+    session: Session, scan_id: UUID, *, worker_attempt: int | None = None
+) -> bool:
+    """Check for a cancellation request or a worker attempt that lost its claim."""
+    statement = select(
+        ScanRun.cancel_requested_at, ScanRun.status, ScanRun.worker_attempts
+    ).where(ScanRun.id == scan_id)
     row = session.execute(statement).first()
     if row is None:
-        return False
-    cancel_requested_at, status = row
+        return worker_attempt is not None
+    cancel_requested_at, status, attempts = row
+    if worker_attempt is not None and (status != "running" or attempts != worker_attempt):
+        return True
     return cancel_requested_at is not None or status == CANCELLED_STATUS
 
 
-def mark_scan_cancelled(session: Session, scan_id: UUID) -> ScanRun | None:
+def mark_scan_cancelled(
+    session: Session, scan_id: UUID, *, worker_attempt: int | None = None
+) -> ScanRun | None:
     """Mark a claimed/running scan cancelled without touching partial results.
 
     Called by the worker (or the in-process background job) once a cancel
     request is observed. Already-terminal scans are left untouched so a late
     cancellation can never overwrite a completed result.
     """
-    scan_run = session.get(ScanRun, scan_id)
+    scan_run = (
+        session.get(ScanRun, scan_id) if worker_attempt is None
+        else get_running_scan_for_update(session, scan_id, worker_attempt)
+    )
     if scan_run is None:
         return None
     if scan_run.status in TERMINAL_SCAN_STATUSES:

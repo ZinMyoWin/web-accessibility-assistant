@@ -236,6 +236,7 @@ def test_run_axe_core_forwards_standard_tags_to_axe(monkeypatch):
     )
 
     axe_run_script = evaluated_scripts[1]
+    assert "resultTypes: ['violations']" in axe_run_script
     assert '"wcag2a"' in axe_run_script
     assert '"wcag2aa"' in axe_run_script
     assert '"wcag22a"' in axe_run_script

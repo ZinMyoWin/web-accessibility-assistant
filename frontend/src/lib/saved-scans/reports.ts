@@ -14,6 +14,7 @@ import {
   getIssueWcagReference,
   buildFinderHint,
 } from "./issues"
+import { scanStatusLabel } from "@/lib/scan-status"
 
 export function mapSavedScanToReportData(scan: SavedScanDetail): ReportViewData {
   const pageUrl = scan.final_url || scan.requested_url
@@ -146,8 +147,9 @@ function reportStatus(scan: SavedScanDetail): string {
   switch (scan.status) {
     case "error": return "Scan failed"
     case "cancelled": return "Scan cancelled"
-    case "queued": return "Queued"
-    case "running": return "Running"
+    case "queued":
+    case "running":
+      return scanStatusLabel(scan)
   }
   if (scan.summary.total_issues > 0) return "Action needed"
   if (scan.pages_scanned > 0) return "No automated findings"

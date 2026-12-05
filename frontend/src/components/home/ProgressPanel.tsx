@@ -15,14 +15,14 @@ export function ProgressPanel({
   progressState,
 }: ProgressPanelProps) {
   const isActive = progressState === "active"
-  const isCancelled = progressState === "cancelled"
+  const isPaused = progressState === "cancelled" || progressState === "waiting"
 
   return (
     <div className="rounded-xl border border-border bg-card px-5 py-4">
       <div className="mb-3 flex items-center justify-between gap-3 text-sm text-muted-foreground">
         <span className={`flex min-w-0 items-center gap-2 ${progressStateClass[progressState]}`}>
           {isActive && <ScanLine className="size-4 shrink-0" aria-hidden="true" />}
-          <span className="leading-relaxed" data-testid="scan-progress-text">
+          <span className="leading-relaxed" role="status" data-testid="scan-progress-text">
             {progressText}
           </span>
         </span>
@@ -32,7 +32,7 @@ export function ProgressPanel({
         <div
           className={cn(
             "h-full rounded-full transition-[width] duration-[400ms] motion-reduce:transition-none",
-            isCancelled
+            isPaused
               ? "bg-muted-foreground/50"
               : "bg-primary"
           )}

@@ -4,12 +4,17 @@ import json
 import logging
 import os
 import socket
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
+from threading import Event, Thread
 from time import perf_counter, sleep
 from uuid import UUID
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.config import get_scan_worker_stale_after_seconds
 from app.db import get_session_factory
 import app.models.auth  # noqa: F401 - register users table for scan_run.user_id FK
 from app.models.scan import ScanRun
@@ -19,6 +24,7 @@ from app.repositories.scan_repository import (
     is_scan_cancel_requested,
     mark_scan_cancelled,
     recover_stale_running_scans,
+    refresh_worker_heartbeat,
     retry_or_fail_running_scan,
 )
 from app.services.axe_scanner import warm_axe_cache
@@ -37,7 +43,6 @@ logger = logging.getLogger("scan-worker")
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 
 DEFAULT_POLL_INTERVAL_SECONDS = 0.5
-DEFAULT_STALE_AFTER_SECONDS = 300
 DEFAULT_BROWSER_MAX_JOBS = 250
 
 
@@ -130,7 +135,7 @@ class WorkerBrowserManager:
 
 def run_worker_loop(*, run_once: bool = False) -> None:
     poll_interval = _get_poll_interval_seconds()
-    stale_after_seconds = _get_stale_after_seconds()
+    stale_after_seconds = get_scan_worker_stale_after_seconds()
     worker_id = _get_worker_id()
     session_factory = get_session_factory()
     browser_manager = WorkerBrowserManager()
@@ -157,7 +162,9 @@ def run_worker_loop(*, run_once: bool = False) -> None:
                     continue
 
                 logger.info("claimed scan job %s", scan_run.id)
-                _run_claimed_scan(db, scan_run, browser_manager=browser_manager)
+                _run_claimed_scan(
+                    db, scan_run, browser_manager=browser_manager, session_factory=session_factory
+                )
             finally:
                 db.close()
 
@@ -172,52 +179,99 @@ def _run_claimed_scan(
     scan_run: ScanRun,
     *,
     browser_manager: WorkerBrowserManager | None = None,
+    session_factory: Callable[[], Session] | None = None,
 ) -> None:
-    browser_session = browser_manager.acquire() if browser_manager is not None else None
+    scan_id = scan_run.id
+    worker_attempt = scan_run.worker_attempts
     browser_error = False
     started_at = perf_counter()
     try:
-        if is_scan_cancel_requested(db, scan_run.id):
-            mark_scan_cancelled(db, scan_run.id)
-            logger.info("cancelled scan job %s before it started", scan_run.id)
+        if is_scan_cancel_requested(db, scan_id, worker_attempt=worker_attempt):
+            mark_scan_cancelled(db, scan_id, worker_attempt=worker_attempt)
             return
+        browser_session = browser_manager.acquire() if browser_manager is not None else None
         options = _scan_options_from_payload(scan_run.scan_options or {})
-        result = scan_page(
-            scan_run.requested_url,
-            options,
-            _build_queue_control(db, scan_run.id),
-            browser_session=browser_session,
+        heartbeat = (
+            _keep_scan_claim_alive(session_factory, scan_id, worker_attempt, options)
+            if session_factory is not None
+            else nullcontext()
         )
-        result.scan_id = str(scan_run.id)
+        with heartbeat as note_progress:
+            result = scan_page(
+                scan_run.requested_url,
+                options,
+                _build_queue_control(
+                    db, scan_id, worker_attempt=worker_attempt, note_progress=note_progress
+                ),
+                browser_session=browser_session,
+            )
+        result.scan_id = str(scan_id)
         _log_scan_timings(scan_run, result, (perf_counter() - started_at) * 1000)
-        if is_scan_cancel_requested(db, scan_run.id):
-            # Honour a cancel requested during the final page instead of
-            # persisting a partial "complete" result.
-            mark_scan_cancelled(db, scan_run.id)
-            logger.info("cancelled scan job %s after the last page", scan_run.id)
-            return
-        complete_running_scan(
+        completed = complete_running_scan(
             db,
-            scan_run.id,
+            scan_id,
             result=result,
             completed_at=datetime.fromisoformat(result.scanned_at),
+            worker_attempt=worker_attempt,
         )
-        logger.info("completed scan job %s", scan_run.id)
+        if completed is not None:
+            logger.info("scan job %s ended as %s", scan_id, completed.status)
     except ScanCancelled:
-        mark_scan_cancelled(db, scan_run.id)
-        logger.info("cancelled scan job %s", scan_run.id)
+        mark_scan_cancelled(db, scan_id, worker_attempt=worker_attempt)
     except ValueError as exc:
-        _fail_scan(db, scan_run.id, str(exc))
+        _fail_scan(db, scan_id, str(exc), worker_attempt=worker_attempt)
     except ScanError as exc:
-        _fail_scan(db, scan_run.id, exc.message)
+        _fail_scan(db, scan_id, exc.message, worker_attempt=worker_attempt)
     except Exception:
         browser_error = True
         db.rollback()
-        logger.exception("unexpected scan worker failure for job %s", scan_run.id)
-        _fail_scan(db, scan_run.id, "Unexpected error while running queued scan.")
+        logger.exception("unexpected scan worker failure for job %s", scan_id)
+        _fail_scan(
+            db, scan_id, "Unexpected error while running queued scan.",
+            worker_attempt=worker_attempt,
+        )
     finally:
         if browser_manager is not None:
             browser_manager.job_finished(browser_error=browser_error)
+
+
+@contextmanager
+def _keep_scan_claim_alive(
+    session_factory: Callable[[], Session],
+    scan_id: UUID,
+    worker_attempt: int,
+    options: ScanOptions,
+) -> Iterator[Callable[[], None]]:
+    stale_after_seconds = get_scan_worker_stale_after_seconds()
+    interval = min(15.0, stale_after_seconds / 3)
+    # Allow for navigation and a fallback fetch, then let a quiet claim expire.
+    renewal_window = max(stale_after_seconds, 2 * options.page_timeout_ms / 1000)
+    last_progress = perf_counter()
+    stopped = Event()
+
+    def note_progress() -> None:
+        nonlocal last_progress
+        last_progress = perf_counter()
+
+    def renew() -> None:
+        while not stopped.wait(interval):
+            if perf_counter() - last_progress >= renewal_window:
+                continue
+            try:
+                with session_factory() as heartbeat_db:
+                    if not refresh_worker_heartbeat(heartbeat_db, scan_id, worker_attempt):
+                        return
+            except SQLAlchemyError:
+                logger.warning("could not renew scan heartbeat for %s", scan_id, exc_info=True)
+
+    # Browser analysis blocks the scan thread. The heartbeat owns its own DB session.
+    thread = Thread(target=renew, name="scan-heartbeat", daemon=True)
+    thread.start()
+    try:
+        yield note_progress
+    finally:
+        stopped.set()
+        thread.join(timeout=1)
 
 
 def _log_scan_timings(scan_run: ScanRun, result, elapsed_ms: float) -> None:
@@ -233,17 +287,16 @@ def _log_scan_timings(scan_run: ScanRun, result, elapsed_ms: float) -> None:
     logger.info("scan_timing %s", json.dumps(payload, default=str, sort_keys=True))
 
 
-def _fail_scan(db: Session, scan_id: UUID, message: str) -> None:
+def _fail_scan(db: Session, scan_id: UUID, message: str, *, worker_attempt: int) -> None:
     scan_run = retry_or_fail_running_scan(
         db,
         scan_id,
         error_message=message,
         failed_at=datetime.now(UTC),
+        worker_attempt=worker_attempt,
     )
-    if scan_run and scan_run.status == "queued":
-        logger.info("requeued scan job %s after failure: %s", scan_id, message)
-    else:
-        logger.info("failed scan job %s", scan_id)
+    if scan_run is not None:
+        logger.info("scan job %s ended as %s after failure: %s", scan_id, scan_run.status, message)
 
 
 
@@ -283,16 +336,6 @@ def _get_poll_interval_seconds() -> float:
         return max(float(raw_value), 0.25)
     except ValueError:
         return DEFAULT_POLL_INTERVAL_SECONDS
-
-
-def _get_stale_after_seconds() -> int:
-    raw_value = os.getenv("SCAN_WORKER_STALE_AFTER_SECONDS", "").strip()
-    if not raw_value:
-        return DEFAULT_STALE_AFTER_SECONDS
-    try:
-        return max(int(raw_value), 30)
-    except ValueError:
-        return DEFAULT_STALE_AFTER_SECONDS
 
 
 def _get_worker_id() -> str:

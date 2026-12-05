@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import UUID
 from sqlalchemy.orm import Session
@@ -68,8 +69,17 @@ def run_multi_page_scan_job(scan_id: UUID, requested_url: str, options: ScanOpti
         db.close()
 
 
-def _build_queue_control(db: Session, scan_id: UUID) -> CrawlQueueControl:
+def _build_queue_control(
+    db: Session,
+    scan_id: UUID,
+    *,
+    worker_attempt: int | None = None,
+    note_progress: Callable[[], None] | None = None,
+) -> CrawlQueueControl:
+    published_page_count = 0
+
     def publish(state: CrawlQueueState) -> None:
+        nonlocal published_page_count
         update_scan_progress(
             db,
             scan_id,
@@ -78,13 +88,18 @@ def _build_queue_control(db: Session, scan_id: UUID) -> CrawlQueueControl:
             scanned_page_urls=state.scanned_page_urls,
             skipped_page_urls=state.skipped_page_urls,
             issues=list(state.issues),
+            worker_attempt=worker_attempt,
+            completed_page_urls=state.scanned_page_urls[published_page_count:],
         )
+        published_page_count = len(state.scanned_page_urls)
+        if note_progress is not None:
+            note_progress()
 
     def refresh() -> tuple[list[str], set[str]]:
         return get_scan_queue_state(db, scan_id)
 
     def should_cancel() -> bool:
-        return is_scan_cancel_requested(db, scan_id)
+        return is_scan_cancel_requested(db, scan_id, worker_attempt=worker_attempt)
 
     return CrawlQueueControl(
         publish=publish,

@@ -6,10 +6,10 @@ Covers:
 * B) crawl-memory lookup is a single column-only query with zero ORM row loads;
   the history-list fallback issue URLs use one batch query instead of N+1 lazy
   loads.
-* C) incremental issue persistence appends only the new tail, retry claims clear
-  partial rows, and the final replace stays authoritative.
-* D) ``GET /scans/{id}?include_issues=false`` returns an empty issue list without
-  querying ``scan_issues`` and keeps the stored summary counts.
+* C) incremental issue persistence appends only the new tail and retry claims
+  keep partial rows. The final replace stays authoritative.
+* D) Lightweight status polling returns the stored summary without loading
+  issue records.
 * E) environment-driven connection-pool options for non-SQLite engines.
 * F) token-bucket rate limiting: 429 + ``Retry-After``, per-identity isolation,
   env disable switch, idle-bucket pruning.
@@ -24,6 +24,7 @@ import logging
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -39,7 +40,8 @@ from sqlalchemy.pool import StaticPool
 
 import app.models.preferences  # noqa: F401 - register tables for create_all
 import app.models.repair_suggestion  # noqa: F401 - register tables for create_all
-from app import db as app_db
+from app import db as app_db, scan_worker
+from app.api import scans
 from app.db import get_db_session
 from app.main import app
 from app.models.auth import User
@@ -608,7 +610,7 @@ def test_three_progress_publishes_persist_only_new_issue_rows():
     session.close()
 
 
-def test_claim_next_queued_scan_clears_partial_issue_rows_on_retry():
+def test_retry_claim_keeps_saved_pages_and_rejects_writes_from_previous_attempt():
     engine, session = _create_database()
     owner = _create_user(session)
     scan_run = _make_scan_run(
@@ -632,24 +634,48 @@ def test_claim_next_queued_scan_clears_partial_issue_rows_on_retry():
     assert claimed is not None
     assert claimed.status == "running"
     assert claimed.worker_attempts == 2
-    assert claimed.total_issues == 0
-    assert claimed.high_count == 0
-    assert claimed.medium_count == 0
+    assert claimed.total_issues == 3
+    assert claimed.high_count == 2
+    assert claimed.medium_count == 1
     assert claimed.low_count == 0
     assert (
         session.query(ScanIssueRecord)
         .filter(ScanIssueRecord.scan_run_id == scan_run.id)
         .count()
-        == 0
+        == 3
     )
 
+    # A late write from attempt 1 cannot touch attempt 2's progress.
     scan_repository.update_scan_progress(
-        session,
-        scan_run.id,
-        issues=[_partial_issue("high"), _partial_issue("medium")],
+        session, scan_run.id, current_page_url="https://example.com/stale", worker_attempt=1
     )
+    assert claimed.current_page_url is None
+    assert scan_repository.retry_or_fail_running_scan(
+        session, scan_run.id, error_message="Late failure", failed_at=datetime.now(UTC),
+        worker_attempt=1,
+    ) is None
+    assert scan_repository.complete_running_scan(
+        session, scan_run.id, result=_scan_result(issues=[]), completed_at=datetime.now(UTC),
+        worker_attempt=1,
+    ) is None
+    assert scan_repository.mark_scan_cancelled(session, scan_run.id, worker_attempt=1) is None
+    assert not scan_repository.refresh_worker_heartbeat(session, scan_run.id, worker_attempt=1)
+
+    root_url = "https://example.com"
+    new_url = f"{root_url}/new"
+    for completed_pages in ([new_url], []):
+        scan_repository.update_scan_progress(
+            session,
+            scan_run.id,
+            scanned_page_urls=[new_url, root_url],
+            issues=[_partial_issue("low", page_url=new_url), _partial_issue("high")],
+            worker_attempt=2,
+            completed_page_urls=completed_pages,
+        )
     session.refresh(claimed)
-    assert claimed.total_issues == 2
+    assert claimed.scanned_page_urls == [root_url, new_url]
+    assert claimed.total_issues == 4
+    assert (claimed.high_count, claimed.medium_count, claimed.low_count) == (2, 1, 1)
     positions = [
         row.position
         for row in session.scalars(
@@ -658,8 +684,67 @@ def test_claim_next_queued_scan_clears_partial_issue_rows_on_retry():
             .order_by(ScanIssueRecord.position)
         )
     ]
-    assert positions == [1, 2]
+    assert positions == [1, 2, 3, 4]
     session.close()
+
+
+def test_slow_live_worker_can_finish_after_its_initial_heartbeat_would_expire(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'worker.db').as_posix()}")
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    with sessions() as db:
+        owner = _create_user(db)
+        scan = _make_scan_run(
+            db, user=owner, status="queued", mode="single",
+            scan_options={"mode": "single", "page_timeout_ms": 60000},
+            started_at=datetime.now(UTC),
+        )
+        scan_id = scan.id
+
+    renewed = Event()
+    actual_claim = scan_repository.claim_next_queued_scan
+    actual_renew = scan_repository.refresh_worker_heartbeat
+
+    def claim_with_aged_heartbeat(db, *, worker_id):
+        claimed = actual_claim(db, worker_id=worker_id)
+        assert claimed is not None
+        claimed.heartbeat_at = datetime.now(UTC) - timedelta(seconds=31)
+        db.commit()
+        return claimed
+
+    def record_heartbeat(db, scan_id, worker_attempt):
+        updated = actual_renew(db, scan_id, worker_attempt)
+        if updated:
+            renewed.set()
+        return updated
+
+    def scan_slow_page(url, options, *_args, **_kwargs):
+        assert options.page_timeout_ms == 60_000
+        assert renewed.wait(timeout=3), "The worker never refreshed its heartbeat during page analysis"
+        with sessions() as db:
+            status = scans.get_scan(scan_id, include_issues=False, authorization="fixture", db=db)
+        assert status.status == "running"
+        assert status.worker_attempts == 1
+        return _scan_result(issues=[]).model_copy(update={"mode": "single", "url": url})
+
+    monkeypatch.setenv("SCAN_WORKER_STALE_AFTER_SECONDS", "30")
+    # Run the heartbeat thread quickly while the API keeps its real 30-second expiry.
+    monkeypatch.setattr(scan_worker, "get_scan_worker_stale_after_seconds", lambda: 0.15)
+    monkeypatch.setattr(scan_worker, "get_session_factory", lambda: sessions)
+    monkeypatch.setattr(scan_worker, "claim_next_queued_scan", claim_with_aged_heartbeat)
+    monkeypatch.setattr(scan_worker, "refresh_worker_heartbeat", record_heartbeat)
+    monkeypatch.setattr(scan_worker, "warm_axe_cache", lambda: True)
+    monkeypatch.setattr(scan_worker, "scan_page", scan_slow_page)
+    monkeypatch.setattr(scans, "_get_user_from_authorization_header", lambda *_: owner)
+
+    try:
+        scan_worker.run_worker_loop(run_once=True)
+        with sessions() as db:
+            finished = db.get(ScanRun, scan_id)
+            assert (finished.status, finished.pages_scanned, finished.worker_attempts) == ("complete", 1, 1)
+            assert finished.heartbeat_at is None
+    finally:
+        engine.dispose()
 
 
 def test_complete_running_scan_final_replace_is_ordered_and_authoritative():

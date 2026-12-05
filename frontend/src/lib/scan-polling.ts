@@ -2,7 +2,6 @@ import type { ScanIssue, ScanResponse } from "@/components/home/types"
 import { fetchSavedScan, type SavedScanDetail } from "@/lib/saved-scans"
 
 const POLL_INTERVAL_MS = 2000
-const MAX_POLL_ATTEMPTS = 180
 
 /** Thrown internally when the user cancels a running scan. */
 export class ScanCancelledError extends Error {
@@ -25,15 +24,11 @@ export async function pollScanUntilComplete(
   token: string,
   shouldStop: () => boolean
 ): Promise<ScanResponse> {
-  // Issue total from the last full detail fetch. Lightweight polls only
-  // refetch the full payload when this changes, so unchanged polls stay cheap.
+  // Retries can replace findings without changing the issue total.
   let loadedIssueTotal = 0
+  let latestIssueId: string | null | undefined
 
-  for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt += 1) {
-    if (shouldStop()) {
-      throw new ScanCancelledError()
-    }
-
+  while (!shouldStop()) {
     await wait(POLL_INTERVAL_MS)
 
     if (shouldStop()) {
@@ -43,6 +38,9 @@ export async function pollScanUntilComplete(
     const lightweightScan = await fetchSavedScan(scanId, token, {
       includeIssues: false,
     })
+    if (shouldStop()) {
+      throw new ScanCancelledError()
+    }
 
     if (lightweightScan.status === "cancelled") {
       // Terminal: grab the full detail once so the cancelled scan (and any
@@ -51,20 +49,23 @@ export async function pollScanUntilComplete(
       throw new ScanCancelledError(cancelledScan)
     }
 
-    // Full detail is only needed when the issue count changed since the last
-    // full fetch, or when the scan reached a terminal state. The loop is
-    // sequential, so at most one full fetch is ever in flight.
+    // Keep unchanged polls lightweight and fetch full results at the end.
     const needsFullDetail =
       lightweightScan.status === "complete" ||
       lightweightScan.status === "error" ||
-      lightweightScan.summary.total_issues !== loadedIssueTotal
+      lightweightScan.summary.total_issues !== loadedIssueTotal ||
+      Boolean(lightweightScan.latest_issue_id && lightweightScan.latest_issue_id !== latestIssueId)
 
     const scan = needsFullDetail
       ? await fetchSavedScan(scanId, token)
       : lightweightScan
+    if (shouldStop()) {
+      throw new ScanCancelledError()
+    }
 
     if (needsFullDetail) {
       loadedIssueTotal = scan.summary.total_issues
+      latestIssueId = scan.latest_issue_id
     }
 
     if (scan.status === "cancelled") {
@@ -84,7 +85,7 @@ export async function pollScanUntilComplete(
     onScanUpdate?.(scan)
   }
 
-  throw new Error("Scan is still running. Open Scan History to check progress.")
+  throw new ScanCancelledError()
 }
 
 export function mapSavedScanToScanResponse(scan: SavedScanDetail): ScanResponse {

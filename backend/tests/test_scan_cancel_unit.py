@@ -11,7 +11,7 @@ from app.services.scan_jobs import run_multi_page_scan_job
 from app.models.auth import User
 from app.models.scan import ScanIssueRecord, ScanRun
 from app.repositories import scan_repository
-from app.schemas.scan import ScanIssue
+from app.schemas.scan import ScanIssue, ScanPageResponse, ScanSummary
 from app.services import page_scanner
 from app.services.page_scanner import (
     CrawlQueueControl,
@@ -81,7 +81,7 @@ def test_request_scan_cancel_marks_queued_scan_cancelled():
 
 def test_request_scan_cancel_sets_flag_for_running_scan():
     session = _session()
-    scan_run = _persisted_scan(session, status="running")
+    scan_run = _persisted_scan(session, status="running", heartbeat_at=datetime.now(UTC))
 
     cancelled = scan_repository.request_scan_cancel(session, scan_run.id, scan_run.user_id)
 
@@ -253,6 +253,7 @@ def test_worker_marks_scan_cancelled_and_does_not_retry(monkeypatch):
         id=scan_id,
         requested_url="https://example.com",
         scan_options={"mode": "multi"},
+        worker_attempts=1,
     )
     captured: dict[str, object] = {}
 
@@ -260,11 +261,11 @@ def test_worker_marks_scan_cancelled_and_does_not_retry(monkeypatch):
         raise ScanCancelled()
 
     monkeypatch.setattr(scan_worker, "scan_page", fake_scan_page)
-    monkeypatch.setattr(scan_worker, "is_scan_cancel_requested", lambda _db, _sid: False)
+    monkeypatch.setattr(scan_worker, "is_scan_cancel_requested", lambda _db, _sid, **_kwargs: False)
     monkeypatch.setattr(
         scan_worker,
         "mark_scan_cancelled",
-        lambda _db, sid: captured.setdefault("cancelled", sid),
+        lambda _db, sid, **_kwargs: captured.setdefault("cancelled", sid),
     )
     monkeypatch.setattr(
         scan_worker,
@@ -283,37 +284,25 @@ def test_worker_marks_scan_cancelled_and_does_not_retry(monkeypatch):
 
 
 def test_worker_marks_cancelled_when_flag_set_after_final_page(monkeypatch):
-    scan_id = uuid4()
-    scan_run = SimpleNamespace(
-        id=scan_id,
-        requested_url="https://example.com",
+    session = _session()
+    scan_run = _persisted_scan(
+        session,
+        heartbeat_at=datetime.now(UTC),
         scan_options={"mode": "single"},
     )
-    captured: dict[str, object] = {}
-    cancel_checks = {"count": 0}
 
-    def fake_is_cancelled(_db, _sid):
-        cancel_checks["count"] += 1
-        return cancel_checks["count"] > 1
+    def finish_page(url, *_args, **_kwargs):
+        scan_repository.request_scan_cancel(session, scan_run.id, scan_run.user_id)
+        return ScanPageResponse(
+            url=url, scanned_at=datetime.now(UTC).isoformat(), mode="single",
+            pages_scanned=1, summary=ScanSummary(total_issues=0, high=0, medium=0, low=0),
+        )
 
-    result = SimpleNamespace(scanned_at=datetime.now(UTC).isoformat())
+    monkeypatch.setattr(scan_worker, "scan_page", finish_page)
+    scan_worker._run_claimed_scan(session, scan_run)
 
-    monkeypatch.setattr(scan_worker, "scan_page", lambda *_args, **_kwargs: result)
-    monkeypatch.setattr(scan_worker, "is_scan_cancel_requested", fake_is_cancelled)
-    monkeypatch.setattr(
-        scan_worker,
-        "mark_scan_cancelled",
-        lambda _db, sid: captured.setdefault("cancelled", sid),
-    )
-    monkeypatch.setattr(
-        scan_worker,
-        "complete_running_scan",
-        lambda *_args, **_kwargs: pytest.fail("cancelled scans must not complete"),
-    )
-
-    scan_worker._run_claimed_scan(object(), scan_run)
-
-    assert captured["cancelled"] == scan_id
+    assert scan_run.status == "cancelled"
+    assert scan_run.pages_scanned == 0
 
 
 def test_worker_completes_scan_when_cancellation_is_not_requested(monkeypatch):
@@ -322,16 +311,19 @@ def test_worker_completes_scan_when_cancellation_is_not_requested(monkeypatch):
         id=scan_id,
         requested_url="https://example.com",
         scan_options={"mode": "single"},
+        worker_attempts=1,
     )
     captured: dict[str, object] = {}
     result = SimpleNamespace(scanned_at=datetime.now(UTC).isoformat())
 
     monkeypatch.setattr(scan_worker, "scan_page", lambda *_args, **_kwargs: result)
-    monkeypatch.setattr(scan_worker, "is_scan_cancel_requested", lambda _db, _sid: False)
+    monkeypatch.setattr(scan_worker, "is_scan_cancel_requested", lambda _db, _sid, **_kwargs: False)
     monkeypatch.setattr(
         scan_worker,
         "complete_running_scan",
-        lambda _db, sid, **_kwargs: captured.setdefault("completed", sid),
+        lambda _db, sid, **_kwargs: (
+            captured.update(completed=sid) or SimpleNamespace(status="complete")
+        ),
     )
     monkeypatch.setattr(
         scan_worker,

@@ -37,6 +37,7 @@ export type SavedScanListItem = {
   last_error: string | null
   started_at: string
   completed_at: string | null
+  cancel_requested_at?: string | null
   duration_seconds: number | null
   summary: SavedScanSummary
   score: number | null
@@ -68,6 +69,7 @@ export type SavedScanIssue = {
 }
 
 export type SavedScanDetail = SavedScanListItem & {
+  latest_issue_id?: string | null
   issues: SavedScanIssue[]
 }
 
