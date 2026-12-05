@@ -117,6 +117,28 @@ def test_link_requires_both_identities_and_rejects_reassignment(api):
     assert client.get("/mcp/identity", headers=headers()).json() == {"user_id": str(users[0].id)}
 
 
+def test_link_status_uses_the_current_account_and_issuer(api, monkeypatch):
+    client, _, _, tokens, _ = api
+    owner = {"Authorization": f"Bearer {tokens[0]}"}
+    other = {"Authorization": f"Bearer {tokens[1]}"}
+
+    assert client.get("/mcp/link").status_code == 401
+    assert client.get("/mcp/link", headers=headers()).status_code == 401
+    assert client.get("/mcp/link", headers=owner).json() == {"linked": False}
+    assert link(api).status_code == 200
+
+    response = client.get("/mcp/link", headers=owner)
+    assert response.json() == {"linked": True}
+    assert response.headers["Cache-Control"] == "no-store"
+    assert client.get("/mcp/link", headers=other).json() == {"linked": False}
+    with monkeypatch.context() as config:
+        config.setenv("MCP_OAUTH_ISSUER", "https://another-issuer.example.com/")
+        assert client.get("/mcp/link", headers=owner).json() == {"linked": False}
+
+    assert client.delete("/mcp/link", headers=owner).status_code == 200
+    assert client.get("/mcp/link", headers=owner).json() == {"linked": False}
+
+
 def test_unlink_is_scoped_and_immediately_revokes_access(api):
     client, _, _, tokens, _ = api
     link(api)
@@ -131,6 +153,7 @@ def test_link_rejects_revoked_application_session(api):
     with factory() as db:
         revoke_user_session(db, tokens[0])
     assert link(api).status_code == 401
+    assert client.get("/mcp/link", headers={"Authorization": f"Bearer {tokens[0]}"}).status_code == 401
     assert client.delete("/mcp/link", headers={"Authorization": f"Bearer {tokens[0]}"}).status_code == 401
 
 

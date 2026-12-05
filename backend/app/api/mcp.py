@@ -2,10 +2,11 @@ from __future__ import annotations
 
 
 import logging
+import os
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -74,6 +75,24 @@ def link_account(
     db.commit()
     logger.info("mcp_account_linked user_id=%s", user.id)
     return {"linked": True, "user_id": str(user.id)}
+
+
+@router.get("/link")
+def get_link_status(
+    response: Response,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db_session),
+) -> dict[str, bool]:
+    user = _app_user(db, authorization)
+    issuer = os.getenv("MCP_OAUTH_ISSUER")
+    if not issuer:
+        raise HTTPException(status_code=503, detail="MCP integration is not configured.")
+    linked = db.scalar(select(select(McpAccountLink).where(
+        McpAccountLink.user_id == user.id,
+        McpAccountLink.oauth_issuer == issuer,
+    ).exists()))
+    response.headers["Cache-Control"] = "no-store"
+    return {"linked": bool(linked)}
 
 
 @router.delete("/link")

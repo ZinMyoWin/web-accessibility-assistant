@@ -50,7 +50,7 @@ Your signed-in AccessAudit browser session identifies the local account that own
      -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"production-smoke","version":"1"}}}'
    ```
 
-2. Sign in to AccessAudit as the owner of at least one saved scan. Open **Preferences → ChatGPT connection → Link Auth0 account**. Sign in with the same Auth0 user and login connection used by ChatGPT. Expect a link confirmation in Preferences and HTTP 200 for internal `POST /mcp/link` in Render API logs.
+2. Sign in to AccessAudit as the owner of at least one saved scan. Open **Preferences → ChatGPT connection**. If the button says **Auth0 account linked**, proceed to the read-only check. Otherwise select **Link Auth0 account** and use the same Auth0 user and login connection as ChatGPT. Expect the disabled linked button in Preferences and HTTP 200 for internal `POST /mcp/link` in Render API logs. Refresh Preferences to confirm the linked state persists.
 3. In the existing ChatGPT AccessAudit plugin, use **Try in chat** and ask **“Use AccessAudit to list my latest saved accessibility scans with a limit of 1.”** Expect one saved scan. Check Render API logs for HTTP 200 on `GET /mcp/identity` and `GET /mcp/scans`.
 
 ## December 5 rollout and validation

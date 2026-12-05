@@ -86,6 +86,10 @@ This document is meant to support:
 
 ## 2026-12-05 - Hosted MCP rollout and Auth0 account linking
 
+Preferences now checks the saved Auth0 link for the signed-in account and
+configured issuer. The button stays disabled after linking, including on refresh,
+and the Auth0 start and callback check for an existing link before continuing.
+
 - Added a Preferences entry point that binds the Auth0 authorization attempt to
   the signed-in AccessAudit session and reuses the existing MCP link checks.
 - Deployed commit `b7163850b7f7104d03129fb0cfaf6c90e4822464` to Vercel. Codex

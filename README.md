@@ -32,8 +32,8 @@ Authenticated remote AI access is available through the optional MCP integration
 and a review prompt. OAuth provider configuration and an explicit account link are
 required. For Auth0 deployments, use **Preferences → ChatGPT connection → Link
 Auth0 account**. Missing configuration leaves MCP disabled. See the
-[MCP integration guide](docs/guides/mcp-integration.md) for architecture, environment
-variables, account linking, deployment prerequisites, and ChatGPT/Claude setup.
+[MCP integration guide](docs/guides/mcp-integration.md) for the saved link status,
+environment variables, deployment prerequisites, and ChatGPT/Claude setup.
 For the hosted Auth0 setup, rollout troubleshooting, and the read-only ChatGPT
 retest, see the [MCP production runbook](docs/guides/mcp-production-runbook.md).
 

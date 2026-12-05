@@ -5,10 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { POST } from "@/app/api/mcp/link/auth0/route"
 import { GET } from "@/app/api/mcp/link/auth0/callback/route"
 
-const mocks = vi.hoisted(() => ({ session: vi.fn(), link: vi.fn(), exchange: vi.fn() }))
+const mocks = vi.hoisted(() => ({ session: vi.fn(), status: vi.fn(), link: vi.fn(), exchange: vi.fn() }))
 vi.mock("next-auth", () => ({ getServerSession: mocks.session }))
 vi.mock("@/lib/auth-options", () => ({ authOptions: {} }))
-vi.mock("./link", () => ({ linkMcpIdentity: mocks.link }))
+vi.mock("./link", () => ({ getMcpLinkStatus: mocks.status, linkMcpIdentity: mocks.link }))
 
 const origin = "https://audit.example.com"
 const path = "/api/mcp/link/auth0"
@@ -24,6 +24,7 @@ beforeEach(() => {
   vi.stubEnv("MCP_AUTH0_LINK_CLIENT_SECRET", "test-secret")
   vi.stubGlobal("fetch", mocks.exchange)
   mocks.session.mockResolvedValue({ accessToken: "app-session" })
+  mocks.status.mockResolvedValue({ linked: false })
   mocks.exchange.mockImplementation(async () => Response.json({ access_token: "oauth-token" }))
 })
 
@@ -76,6 +77,24 @@ it("rejects starts from another site and requests without an app session", async
   expect(mocks.session).not.toHaveBeenCalled()
   mocks.session.mockResolvedValue(null)
   expect((await start()).headers.get("location")).toContain("mcpLink=session")
+})
+
+it("keeps an already-linked account in Preferences without starting OAuth", async () => {
+  mocks.status.mockResolvedValue({ linked: true })
+  const response = await start()
+  expect(response.headers.get("location")).toBe(origin + "/preferences?mcpLink=linked#sec-mcp")
+  expect(response.headers.get("set-cookie")).toBeNull()
+})
+
+it("skips a pending callback's token exchange after a link has been saved elsewhere", async () => {
+  const response = await start()
+  const state = new URL(response.headers.get("location")!).searchParams.get("state")!
+  mocks.status.mockResolvedValue({ linked: true })
+  const result = await callback(state, response.headers.get("set-cookie")!.split(";")[0])
+  expect(result.headers.get("location")).toBe(origin + "/preferences?mcpLink=linked#sec-mcp")
+  expect(result.headers.get("set-cookie")).toContain("Max-Age=0")
+  expect(mocks.exchange).not.toHaveBeenCalled()
+  expect(mocks.link).not.toHaveBeenCalled()
 })
 
 it.each(["wrong state", "duplicate state", "switched session", "missing cookie", "denied"])(

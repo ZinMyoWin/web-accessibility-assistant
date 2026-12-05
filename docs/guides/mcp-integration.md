@@ -183,6 +183,11 @@ AccessAudit ties each attempt to the current app session for ten minutes. The se
 exchanges the authorization code using PKCE and sends the verified identity through
 the existing account-link endpoint. The Auth0 token stays on the server.
 
+Preferences reads `GET /api/mcp/link` using the current AccessAudit session. The
+response reports whether this account has a saved link for the configured issuer.
+After linking, it shows a disabled **Auth0 account linked** button on subsequent
+visits. The Auth0 start and callback also check the saved link before continuing.
+
 #### Link through another trusted OAuth client
 
 1. Sign in to the intended AccessAudit account in the browser.

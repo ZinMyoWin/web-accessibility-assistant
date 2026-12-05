@@ -35,6 +35,8 @@ external provider supplies OAuth consent, PKCE, registration, and token issuance
 For Auth0, the Preferences link flow binds an expiring PKCE attempt to the current
 AccessAudit session and exchanges the code on the frontend server. The existing
 MCP link endpoint in FastAPI verifies the application session and stores the binding.
+Preferences checks the saved binding for the signed-in account and configured
+issuer before enabling the Auth0 link button.
 
 The in-app endpoint reuses the frontend deployment and backend connection rather
 than adding a service. Consider a separate service only if MCP traffic needs

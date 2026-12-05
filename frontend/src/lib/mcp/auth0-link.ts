@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { authOptions } from "@/lib/auth-options"
 import { getMcpConfig, type McpConfig } from "./config"
 import { validateMcpOrigin } from "./http"
-import { linkMcpIdentity } from "./link"
+import { getMcpLinkStatus, linkMcpIdentity } from "./link"
 
 const path = "/api/mcp/link/auth0"
 const callbackPath = `${path}/callback`
@@ -54,6 +54,9 @@ export async function startAuth0Link(request: NextRequest) {
     validateMcpOrigin(request, config, true)
     const session = await getServerSession(authOptions)
     if (!session?.accessToken) return redirectToPreferences(config, "session")
+    if ((await getMcpLinkStatus(config, session.accessToken, request.signal)).linked) {
+      return redirectToPreferences(config, "linked")
+    }
     const link = settings(config)
     const state = randomBytes(32).toString("base64url")
     const verifier = randomBytes(32).toString("base64url")
@@ -101,6 +104,12 @@ export async function finishAuth0Link(request: NextRequest) {
       states.length !== 1 || states[0] !== payload.state ||
       payload.session !== digest(session.accessToken).toString("base64url") ||
       typeof payload.verifier !== "string") throw new Error("Invalid linking callback")
+
+    if ((await getMcpLinkStatus(config, session.accessToken, request.signal)).linked) {
+      const response = redirectToPreferences(config, "linked")
+      response.cookies.set(link.cookieName, "", { ...link.cookieOptions, maxAge: 0 })
+      return response
+    }
 
     const tokenResponse = await fetch(new URL("/oauth/token", link.issuer), {
       method: "POST",

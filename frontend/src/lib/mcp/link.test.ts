@@ -42,6 +42,24 @@ it("requires the application session even with a valid OAuth token", async () =>
   expect(mocks.request).not.toHaveBeenCalled()
 })
 
+it("reads link status with the app session and keeps the response private", async () => {
+  mocks.request.mockResolvedValue({ linked: true })
+  const response = await handleLinkRequest(request("GET", null))
+  expect(response.status).toBe(200)
+  expect(response.headers.get("cache-control")).toBe("no-store")
+  expect(await response.json()).toEqual({ linked: true })
+  expect(mocks.authenticate).not.toHaveBeenCalled()
+  expect(mocks.request).toHaveBeenCalledWith("/link", expect.anything(), {
+    headers: { Authorization: "Bearer existing-app-session" },
+  })
+})
+
+it("does not read link status without an app session", async () => {
+  mocks.session.mockResolvedValue(null)
+  expect((await handleLinkRequest(request("GET", null))).status).toBe(401)
+  expect(mocks.request).not.toHaveBeenCalled()
+})
+
 it("allows revoking all caller bindings without an OAuth token", async () => {
   mocks.request.mockResolvedValue({ unlinked: 1 })
   expect((await handleLinkRequest(request("DELETE"))).status).toBe(200)
