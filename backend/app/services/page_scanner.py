@@ -221,6 +221,10 @@ class _RequestPacer:
             remaining = self._last_request_at + self._delay_seconds - perf_counter()
             if remaining > 0:
                 sleep(remaining)
+        self.request_sent()
+
+    def request_sent(self) -> None:
+        """Count the next pause from now, when the request has certainly left."""
         self._last_request_at = perf_counter()
 
 
@@ -233,8 +237,10 @@ class _PagePreloader:
         browser_session: BrowserSession | None,
         pacer: _RequestPacer,
     ) -> None:
-        enabled = options.run_browser_analysis_for_multi and browser_session is not None
-        self._extra_tabs = page_concurrency() - 1 if enabled else 0
+        self._enabled = (
+            options.run_browser_analysis_for_multi and browser_session is not None
+        )
+        self._extra_tabs = page_concurrency() - 1 if self._enabled else 0
         self._options = options
         self._session = browser_session
         self._pacer = pacer
@@ -247,14 +253,15 @@ class _PagePreloader:
     def take(self, url: str) -> OpenedPage | None:
         """Return the tab for this page, opening it now if that did not happen yet.
 
-        Returns None when early tabs are off; the page is then opened by the
-        normal single-page code.
+        Returns None when there is no browser; the page is then downloaded by
+        the normal single-page code.
         """
-        if self._extra_tabs and url not in self._opened:
+        if self._enabled and url not in self._opened:
             self._open(url)
-        elif not self._extra_tabs:
+        opened = self._opened.pop(url, None)
+        if opened is None:
             self._pacer.request_starts()
-        return self._opened.pop(url, None)
+        return opened
 
     def preload(self, urls: list[str]) -> None:
         """Open these pages and close early tabs that are no longer next."""
@@ -265,13 +272,20 @@ class _PagePreloader:
                 self._open(url)
 
     def _open(self, url: str) -> None:
-        self._pacer.request_starts()
         try:
-            opened = _open_page(url, self._options, self._session)
+            # Opening a tab can be slow or fast. Pause after it, so that this
+            # difference does not shorten the time between two requests.
+            opened = _open_page(
+                url,
+                self._options,
+                self._session,
+                before_request=self._pacer.request_starts,
+            )
         except Exception as exc:
             # The page is handled, with this error, when it is its turn.
             opened = OpenedPage(url=url, context=None, page=None, error=exc)
         if opened is not None:
+            self._pacer.request_sent()
             self._opened[url] = opened
 
     def close(self) -> None:
@@ -289,7 +303,7 @@ def _scan_multiple_pages(
     preloader = _PagePreloader(options, browser_session, pacer)
     try:
         return _crawl_pages(
-            url, options, queue_control, browser_session, pacer, preloader
+            url, options, queue_control, browser_session, preloader
         )
     finally:
         preloader.close()
@@ -300,7 +314,6 @@ def _crawl_pages(
     options: ScanOptions,
     queue_control: CrawlQueueControl | None,
     browser_session: BrowserSession | None,
-    pacer: _RequestPacer,
     preloader: _PagePreloader,
 ) -> ScanPageResponse:
     budget_started_at = _monotonic()
@@ -313,13 +326,14 @@ def _crawl_pages(
         skipped_urls=set(),
     )
     _raise_if_cancelled(queue_control)
-    pacer.request_starts()
+    opened_root = preloader.take(url)
     root_result = _scan_one_page(
         url,
         options,
         run_browser_analysis=options.run_browser_analysis_for_multi,
         capture_screenshots=options.run_browser_analysis_for_multi,
         browser_session=browser_session,
+        **({"opened_page": opened_root} if opened_root is not None else {}),
     )
     scanned_pages = [root_result]
     queued_pages: list[tuple[str, int]] = []

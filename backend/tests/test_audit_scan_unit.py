@@ -8,6 +8,7 @@ from uuid import uuid4
 import http.server
 import socket
 import threading
+import time
 
 import pytest
 
@@ -277,3 +278,31 @@ def test_worker_does_not_open_a_browser_early_when_reuse_is_off():
         session_factory=lambda: pytest.fail("no browser expected"), enabled=False
     )
     manager.warm_up()
+
+
+@pytest.mark.parametrize("tabs", ["1", "2"])
+def test_pause_is_counted_from_the_request_and_not_from_opening_the_tab(monkeypatch, tabs):
+    monkeypatch.setenv("SCAN_PAGE_CONCURRENCY", tabs)
+    requested_at: list[float] = []
+    tab_seconds = iter([0.2, 0.0, 0.0])
+
+    class SlowFirstTab:
+        def new_page(self):
+            time.sleep(next(tab_seconds))
+            return SimpleNamespace(close=lambda: None), SimpleNamespace(
+                set_default_timeout=lambda _ms: None,
+                on=lambda *_args: None,
+                goto=lambda *_args, **_kwargs: requested_at.append(time.perf_counter()),
+            )
+
+    options = ScanOptions(
+        mode="multi", request_delay_ms=300, run_browser_analysis_for_multi=True
+    )
+    pacer = page_scanner._RequestPacer(options.request_delay_ms)
+    preloader = page_scanner._PagePreloader(options, SlowFirstTab(), pacer)
+    for number in range(3):
+        assert preloader.take(f"https://example.com/{number}") is not None
+
+    gaps = [later - earlier for earlier, later in zip(requested_at, requested_at[1:])]
+    assert len(gaps) == 2
+    assert min(gaps) >= 0.29

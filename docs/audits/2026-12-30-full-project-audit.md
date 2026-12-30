@@ -225,13 +225,18 @@ The button that gave a 480 × 270 picture now gives a 90 × 37 picture of only t
 
 | Check | Result |
 | --- | --- |
-| Backend tests | 318 passed, 14 of them with real Chromium (260 at the start) |
+| Backend tests | 320 passed, 14 of them with real Chromium (260 at the start) |
 | Frontend tests and type check | 207 passed, no type errors (160 tests at the start) |
 | Production build | Works |
 | Playwright browser tests | 16 passed |
 | Live run: real website, API, worker and PostgreSQL | 28 checks passed: sign-up, login errors, single and multi-page scan, screenshots, CSV report, history, preferences, logout, and every workspace page at phone width |
 | Live MCP run with a local login provider | 16 checks passed, including 40 calls at the same time and a login provider that is down for a moment |
 | Database migrations | A new database can go up, two steps down and up again. `alembic check` finds no difference |
+
+### Found after opening the pull request
+
+- **The pause between two requests could be too short.** The pause was counted from the moment a tab was opened, not from the moment the page was requested. On a busy computer, opening a tab is sometimes slow and sometimes fast, so a pause of 500 ms was once only 405 ms. The scanner now opens the tab first, then waits, then requests the page. A test opens one slow tab and measures the pause (107 ms instead of 300 ms with the old code).
+- **The backend check on GitHub could not start.** GitHub changed `ubuntu-latest` to Ubuntu 26.04, and Playwright 1.58.0 cannot install Chromium there. This check now uses Ubuntu 24.04. The frontend check has a newer Playwright and did not need a change.
 
 ### What was not tested
 

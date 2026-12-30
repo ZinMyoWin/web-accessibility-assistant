@@ -915,6 +915,7 @@ def test_multi_page_scan_can_run_browser_analysis_for_each_page(monkeypatch):
         )
 
     monkeypatch.setattr(page_scanner, "_scan_one_page", fake_scan_one_page)
+    monkeypatch.setattr(page_scanner, "_open_page", lambda *_args, **_kwargs: None)
 
     page_scanner.scan_page(
         "https://example.com",

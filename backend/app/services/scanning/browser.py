@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from html import escape
 import ipaddress
@@ -263,11 +264,18 @@ def _validate_server_address(response) -> None:
         raise ScanError("Scan target is not allowed: it is on a private network address")
 
 
-def _open_page(url: str, options: ScanOptions, session: BrowserSession) -> OpenedPage | None:
+def _open_page(
+    url: str,
+    options: ScanOptions,
+    session: BrowserSession,
+    *,
+    before_request: Callable[[], None] | None = None,
+) -> OpenedPage | None:
     """Request a page in a new tab and return as soon as the server answers.
 
     The browser keeps loading it in the background, so a crawl can open the
     next page early and use the loading time to check the current one.
+    ``before_request`` is called when the tab is ready, just before the request.
     """
     with _measure_phase("browser_setup"):
         page_handle = session.new_page()
@@ -278,6 +286,8 @@ def _open_page(url: str, options: ScanOptions, session: BrowserSession) -> Opene
     try:
         page.set_default_timeout(options.page_timeout_ms)
         opened.track_requests()
+        if before_request is not None:
+            before_request()
         with _measure_phase("goto"):
             opened.response = page.goto(
                 url, wait_until="commit", timeout=options.page_timeout_ms
