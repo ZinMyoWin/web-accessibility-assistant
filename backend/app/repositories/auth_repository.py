@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.auth import PasswordResetToken, User, UserSession
@@ -61,7 +61,16 @@ def get_or_create_oauth_user(
 
 
 def update_user_password(session: Session, *, user: User, password_hash: str) -> User:
+    """Change the password and end all open sessions of the user.
+
+    Somebody who stole the old password may still be signed in.
+    """
     user.password_hash = password_hash
+    session.execute(
+        update(UserSession)
+        .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(UTC))
+    )
     session.commit()
     session.refresh(user)
     return user

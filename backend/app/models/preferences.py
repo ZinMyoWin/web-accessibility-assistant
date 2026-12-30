@@ -56,9 +56,9 @@ class AppPreferences(Base):
 
     # Notification thresholds (delivery is handled by the frontend; the backend
     # only persists the user's choices so scans can be filtered client-side).
-    notify_score_threshold_enabled = Column(Boolean, default=False)
-    notify_score_threshold = Column(Integer, default=70)
-    notify_severities = Column(JSON_TYPE, default=["high"])
+    notify_score_threshold_enabled = Column(Boolean, default=False, nullable=False)
+    notify_score_threshold = Column(Integer, default=70, nullable=False)
+    notify_severities = Column(JSON_TYPE, default=["high"], nullable=False)
 
     # Appearance
     theme = Column(String, default="light")

@@ -12,6 +12,7 @@ import {
   useSession,
 } from "next-auth/react"
 import { logout, type AuthUser } from "@/lib/auth"
+import { authErrorMessage } from "@/lib/auth-errors"
 
 type AuthStatus = "loading" | "authenticated" | "anonymous"
 
@@ -67,7 +68,7 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
     })
 
     if (!response?.ok) {
-      throw new Error("Invalid email or password.")
+      throw new Error(authErrorMessage(response?.error, "Invalid email or password."))
     }
   }
 
@@ -81,7 +82,7 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
     })
 
     if (!response?.ok) {
-      throw new Error("Unable to create account. The email may already be registered.")
+      throw new Error(authErrorMessage(response?.error, "Unable to create account. Check your details and try again."))
     }
   }
 
@@ -93,7 +94,9 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
 
   async function signOut() {
     if (token) {
-      await logout(token)
+      // The backend ends the session on its side. If it is down, the user must
+      // still be logged out on this computer.
+      await logout(token).catch(() => undefined)
     }
     await authSignOut({ redirect: false })
   }

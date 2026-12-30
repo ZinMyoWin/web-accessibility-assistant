@@ -11,7 +11,9 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { authErrorMessage } from "@/lib/auth-errors"
 import { useAuth } from "@/lib/contexts/AuthContext"
+import { getSafeCallbackPath } from "@/lib/safe-callback"
 import type { LoginInput } from "@/lib/types/auth"
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -26,10 +28,18 @@ function LoginForm() {
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [remember, setRemember] = useState(false)
-  const [error, setError] = useState("")
+  // NextAuth returns here with an error code when Google sign-in fails.
+  const [error, setError] = useState(() =>
+    searchParams.has("error")
+      ? authErrorMessage(searchParams.get("error"), "Unable to log in. Please try again.")
+      : ""
+  )
   const [submitting, setSubmitting] = useState(false)
-
-  const redirectTo = searchParams.get("callbackUrl") || "/dashboard"
+  // Only used after a click, so the server never needs the real address.
+  const redirectTo =
+    typeof window === "undefined"
+      ? "/dashboard"
+      : getSafeCallbackPath(searchParams.get("callbackUrl"), window.location.origin)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -72,7 +82,11 @@ function LoginForm() {
       </div>
 
       <div className="mt-6">
-        <GoogleButton label="Continue with Google" onError={setError} />
+        <GoogleButton
+          label="Continue with Google"
+          callbackUrl={redirectTo}
+          onError={setError}
+        />
       </div>
 
       <div className="my-6 flex items-center gap-4">

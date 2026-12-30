@@ -94,5 +94,7 @@ jobs:
           cache: "pip"
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -r requirements.txt
+      # tests/test_scan_real_browser.py scans a small website with real Chromium.
+      - run: python -m playwright install --with-deps chromium
       - run: python -m compileall app
       - run: python -m pytest -q tests

@@ -92,7 +92,7 @@ def resolve_repair_suggestion_model(provider: str, model: str | None) -> str:
     if provider == "openai":
         return (
             candidate
-            if candidate and not candidate.startswith("deepseek-")
+            if candidate and not candidate.startswith(("deepseek-", "claude-"))
             else DEFAULT_REPAIR_SUGGESTION_MODELS["openai"]
         )
     return candidate or DEFAULT_REPAIR_SUGGESTION_MODELS["openai"]

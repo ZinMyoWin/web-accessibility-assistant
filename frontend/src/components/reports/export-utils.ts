@@ -1,14 +1,19 @@
 import type { ReportViewData } from "@/lib/saved-scans"
 
 function escapeCSV(value: string | number): string {
-  const str = String(value)
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+  let str = String(value)
+  // Excel runs a cell that starts with one of these characters as a formula.
+  // The text comes from the scanned website, so "'" marks it as plain text.
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`
+  }
+  if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`
   }
   return str
 }
 
-function buildCSV(report: ReportViewData): string {
+export function buildCSV(report: ReportViewData): string {
   const lines: string[] = []
   const { meta, severityBreakdown, wcagPrinciples, pagesData, categoriesData, aiSuggestions } = report
 
@@ -54,7 +59,7 @@ function buildCSV(report: ReportViewData): string {
   for (const page of pagesData) {
     for (const el of page.elements) {
       lines.push(
-        `${escapeCSV(page.url)},${escapeCSV(el.issue)},${el.severity},${el.wcag},${escapeCSV(el.element)}`
+        `${escapeCSV(page.url)},${escapeCSV(el.issue)},${escapeCSV(el.severity)},${escapeCSV(el.wcag)},${escapeCSV(el.element)}`
       )
     }
   }
@@ -67,13 +72,15 @@ function buildCSV(report: ReportViewData): string {
       `${escapeCSV(cat.name)},${cat.total},${cat.critical},${cat.serious},${cat.moderate},${cat.minor}`
     )
   }
-  lines.push("")
 
+  if (aiSuggestions.length === 0) return lines.join("\n")
+
+  lines.push("")
   lines.push("AI Repair Suggestions")
   lines.push("Issue,Severity,WCAG,Pages Affected,Confidence,File,Line")
   for (const s of aiSuggestions) {
     lines.push(
-      `${escapeCSV(s.title)},${s.severity},${s.wcag},${s.pages},${s.confidence},${escapeCSV(s.file)},${s.line}`
+      `${escapeCSV(s.title)},${escapeCSV(s.severity)},${escapeCSV(s.wcag)},${s.pages},${s.confidence},${escapeCSV(s.file)},${s.line}`
     )
   }
 

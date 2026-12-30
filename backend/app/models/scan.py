@@ -11,6 +11,13 @@ from app.models.base import Base
 
 class ScanRun(Base):
     __tablename__ = "scan_runs"
+    # Created by migrations 059 and 075. Listed here so that a new automatic
+    # migration does not remove them.
+    __table_args__ = (
+        sa.Index("ix_scan_runs_user_id_started_at", "user_id", "started_at"),
+        sa.Index("ix_scan_runs_status_started_at", "status", "started_at"),
+        sa.Index("ix_scan_runs_status_heartbeat_at", "status", "heartbeat_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -24,7 +31,7 @@ class ScanRun(Base):
     mode: Mapped[str] = mapped_column(sa.String(32), default="single")
     page_limit: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
     pages_scanned: Mapped[int] = mapped_column(sa.Integer, default=0)
-    pages_skipped: Mapped[int] = mapped_column(sa.Integer, default=0)
+    pages_skipped: Mapped[int] = mapped_column(sa.Integer, default=0, nullable=True)
     scanned_page_urls: Mapped[list[str] | None] = mapped_column(sa.JSON, nullable=True)
     skipped_page_urls: Mapped[list[str] | None] = mapped_column(sa.JSON, nullable=True)
     queued_page_urls: Mapped[list[str] | None] = mapped_column(sa.JSON, nullable=True)
@@ -40,7 +47,7 @@ class ScanRun(Base):
         sa.DateTime(timezone=True), nullable=True
     )
     last_error: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
-    started_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    started_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), index=True)
     completed_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True), nullable=True
     )
@@ -61,10 +68,13 @@ class ScanRun(Base):
 
 class ScanIssueRecord(Base):
     __tablename__ = "scan_issues"
+    __table_args__ = (
+        sa.Index("ix_scan_issues_scan_run_id_position", "scan_run_id", "position"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     scan_run_id: Mapped[uuid.UUID] = mapped_column(
-        sa.ForeignKey("scan_runs.id", ondelete="CASCADE")
+        sa.ForeignKey("scan_runs.id", ondelete="CASCADE"), index=True
     )
     position: Mapped[int] = mapped_column(sa.Integer)
     rule_id: Mapped[str] = mapped_column(sa.String(128))

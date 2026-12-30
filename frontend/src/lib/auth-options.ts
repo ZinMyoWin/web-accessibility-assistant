@@ -3,6 +3,7 @@ import CredentialsProvider from "next-auth/providers/credentials"
 import GoogleProvider from "next-auth/providers/google"
 import { API_BASE_URL } from "@/lib/api"
 import type { AuthResponse } from "@/lib/auth"
+import type { AuthErrorCode } from "@/lib/auth-errors"
 
 const AUTH_API_BASE_URL = process.env.AUTH_API_BASE_URL ?? API_BASE_URL
 
@@ -21,6 +22,23 @@ type Credentials = {
   password?: string
   mode?: string
   remember?: string
+}
+
+/** Throwing an error with a code makes NextAuth send that code to the login page. */
+function authError(code: AuthErrorCode): Error {
+  return new Error(code)
+}
+
+/**
+ * Tell the backend which visitor is logging in, so its limit counts attempts
+ * per visitor. Vercel sets `x-real-ip` itself and overwrites what a visitor
+ * sends. Elsewhere the header could be invented, so it is not used.
+ */
+function visitorHeaders(headers: Record<string, unknown> | undefined): Record<string, string> {
+  const visitorIp = headers?.["x-real-ip"]
+  const proxySecret = process.env.OAUTH_PROXY_SECRET
+  if (!process.env.VERCEL || !proxySecret || typeof visitorIp !== "string") return {}
+  return { "X-Client-IP": visitorIp, "X-OAuth-Proxy-Secret": proxySecret }
 }
 
 /**
@@ -78,7 +96,7 @@ const providers: AuthOptions["providers"] = [
       mode: { label: "Mode", type: "text" },
       remember: { label: "Remember", type: "text" },
     },
-    async authorize(rawCredentials) {
+    async authorize(rawCredentials, request) {
       const credentials = rawCredentials as Credentials | undefined
       const email = credentials?.email?.trim().toLowerCase()
       const password = credentials?.password ?? ""
@@ -90,7 +108,7 @@ const providers: AuthOptions["providers"] = [
 
       const response = await fetch(`${AUTH_API_BASE_URL}/auth/${mode}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...visitorHeaders(request?.headers) },
         body: JSON.stringify(
           mode === "signup"
             ? {
@@ -100,8 +118,13 @@ const providers: AuthOptions["providers"] = [
               }
             : { email, password }
         ),
+      }).catch(() => {
+        throw authError("unavailable")
       })
 
+      if (response.status === 429) throw authError("rate_limited")
+      if (response.status === 409) throw authError("email_taken")
+      if (response.status >= 500) throw authError("unavailable")
       if (!response.ok) {
         return null
       }
@@ -152,17 +175,21 @@ export const authOptions: AuthOptions = {
 
       // Replace the Google identity with a backend-issued session token.
       const googleProfile = profile as
-        | { email?: string; name?: string; sub?: string }
+        | { email?: string; email_verified?: boolean; name?: string; sub?: string }
         | undefined
-      const email = googleProfile?.email ?? user.email ?? ""
-      const sub = googleProfile?.sub ?? account.providerAccountId
+      // An unverified address may belong to somebody else.
+      if (googleProfile?.email_verified !== true) {
+        return false
+      }
+      const email = googleProfile.email ?? user.email ?? ""
+      const sub = googleProfile.sub ?? account.providerAccountId
       if (!email || !sub) {
         return false
       }
 
       const exchanged = await exchangeGoogleProfile({
         email,
-        name: googleProfile?.name ?? user.name ?? email.split("@")[0],
+        name: googleProfile.name ?? user.name ?? email.split("@")[0],
         sub,
       })
       if (!exchanged) {

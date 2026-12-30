@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import secrets
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -35,6 +34,7 @@ from app.services.auth_service import (
     generate_reset_token,
     hash_password,
     hash_session_token,
+    unusable_password_hash,
     verify_password,
 )
 from app.services import rate_limit
@@ -46,9 +46,14 @@ from app.api.dependencies import (
     _enforce_rate_limit,
     _get_bearer_token,
     _get_user_from_authorization_header,
+    is_trusted_website_server,
 )
 
 router = APIRouter()
+
+# Checking a password takes a moment on purpose. Doing it for unknown emails as
+# well hides whether an account exists.
+_UNKNOWN_USER_PASSWORD_HASH = unusable_password_hash()
 
 
 @router.post("/auth/signup", response_model=AuthResponse)
@@ -88,7 +93,8 @@ def login(
         identity=_client_ip(http_request),
     )
     user = get_user_by_email(db, request.email)
-    if user is None or not verify_password(request.password, user.password_hash):
+    password_hash = user.password_hash if user else _UNKNOWN_USER_PASSWORD_HASH
+    if not verify_password(request.password, password_hash) or user is None:
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
     token, token_jti, expires_at = create_session_token(user.id)
@@ -129,15 +135,12 @@ def google_auth(
     NOTE (scaffold): set OAUTH_PROXY_SECRET in both the backend and frontend
     environments to enable this endpoint.
     """
-    expected_secret = os.getenv("OAUTH_PROXY_SECRET")
-    if not expected_secret:
+    if not os.getenv("OAUTH_PROXY_SECRET"):
         raise HTTPException(
             status_code=503,
             detail="Google sign-in is not configured on the server.",
         )
-    if not x_oauth_proxy_secret or not secrets.compare_digest(
-        x_oauth_proxy_secret, expected_secret
-    ):
+    if not is_trusted_website_server(x_oauth_proxy_secret):
         raise HTTPException(status_code=401, detail="Invalid OAuth proxy secret.")
 
     user = get_or_create_oauth_user(db, name=request.name, email=request.email)
@@ -191,8 +194,15 @@ def forgot_password(
 @router.post("/auth/reset-password", response_model=MessageResponse)
 def reset_password(
     request: ResetPasswordRequest,
+    http_request: Request,
     db: Session = Depends(get_db_session),
 ):
+    """Set a new password and sign the user out on every device."""
+    _enforce_rate_limit(
+        http_request,
+        scope=rate_limit.AUTH_SCOPE,
+        identity=_client_ip(http_request),
+    )
     reset_token = get_valid_reset_token(db, hash_session_token(request.token))
     if reset_token is None:
         raise HTTPException(

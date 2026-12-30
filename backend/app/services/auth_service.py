@@ -4,11 +4,17 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+
+logger = logging.getLogger(__name__)
+
+# Public, because it is in the source code. Only for local development.
+_DEVELOPMENT_JWT_SECRET = "accessaudit-local-development-secret"
 
 PASSWORD_ALGORITHM = "pbkdf2_sha256"
 PASSWORD_ITERATIONS = 260_000
@@ -130,7 +136,16 @@ def _sign(value: str) -> str:
 
 
 def _get_jwt_secret() -> str:
-    return os.getenv("AUTH_JWT_SECRET", "accessaudit-local-development-secret")
+    return os.getenv("AUTH_JWT_SECRET", _DEVELOPMENT_JWT_SECRET)
+
+
+def warn_about_missing_jwt_secret() -> None:
+    """Say it on start-up: without a secret, anybody can create a login token."""
+    if _get_jwt_secret() == _DEVELOPMENT_JWT_SECRET:
+        logger.warning(
+            "AUTH_JWT_SECRET is not set, so login tokens are signed with a public "
+            "development secret. Set AUTH_JWT_SECRET on every real server."
+        )
 
 
 def _b64encode(value: bytes) -> str:

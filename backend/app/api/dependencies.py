@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ipaddress
 import math
+import os
+import secrets
 from fastapi import HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -19,13 +22,27 @@ _RATE_LIMIT_DETAILS = {
 }
 
 
+def is_trusted_website_server(secret: str | None) -> bool:
+    """Return True when the caller knows the secret shared with our website."""
+    expected = os.getenv("OAUTH_PROXY_SECRET")
+    if not expected or not secret:
+        return False
+    return secrets.compare_digest(secret.encode("utf-8"), expected.encode("utf-8"))
+
+
 def _client_ip(request: Request) -> str:
     """Rate-limit identity for unauthenticated endpoints.
 
-    Uses the socket peer address. Deployments behind a reverse proxy should
-    terminate rate limiting at the proxy (or forward a trusted client address)
-    because every proxied request otherwise shares the proxy's address.
+    The website server logs users in, so without help every user would seem to
+    have the same address and share one limit. The website server therefore
+    sends the visitor's address in ``X-Client-IP``. Anybody can write a header,
+    so it only counts together with the shared secret.
     """
+    if is_trusted_website_server(request.headers.get("x-oauth-proxy-secret")):
+        try:
+            return str(ipaddress.ip_address(request.headers.get("x-client-ip", "").strip()))
+        except ValueError:
+            pass
     client = request.client
     return client.host if client and client.host else "unknown"
 

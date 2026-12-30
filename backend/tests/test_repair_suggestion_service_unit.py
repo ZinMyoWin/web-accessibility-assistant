@@ -2,6 +2,7 @@ import json
 from types import SimpleNamespace
 
 import httpx
+import pytest
 
 from app.repositories.repair_suggestion_repository import RepairSuggestionGroup
 from app.services import repair_suggestion_service
@@ -101,10 +102,8 @@ def test_deepseek_provider_uses_deepseek_default_when_saved_model_is_openai():
     assert model == "deepseek-v4-flash"
 
 
-def test_openai_provider_uses_openai_default_when_saved_model_is_deepseek():
-    model = repair_suggestion_service.resolve_repair_suggestion_model(
-        "openai",
-        "deepseek-v4-pro",
-    )
+@pytest.mark.parametrize("saved_model", ["deepseek-v4-pro", "claude-sonnet-4-6"])
+def test_openai_provider_uses_openai_default_for_a_model_of_another_provider(saved_model):
+    model = repair_suggestion_service.resolve_repair_suggestion_model("openai", saved_model)
 
     assert model == "gpt-4o"

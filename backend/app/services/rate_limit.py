@@ -11,8 +11,8 @@ Environment knobs
 ``RATE_LIMIT_SCAN_PER_MINUTE`` (default ``30``)
     Per-authenticated-user limit for ``POST /scan/page``.
 ``RATE_LIMIT_AUTH_PER_MINUTE`` (default ``10``)
-    Per-client-IP limit for ``/auth/signup``, ``/auth/login`` and
-    ``/auth/forgot-password``.
+    Per-client-IP limit for ``/auth/signup``, ``/auth/login``,
+    ``/auth/forgot-password`` and ``/auth/reset-password``.
 
 IMPORTANT: this limiter is **per process**. With multiple API processes or
 containers behind a load balancer each process keeps its own buckets, so the

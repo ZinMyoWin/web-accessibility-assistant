@@ -82,6 +82,7 @@ export async function resetPassword(
 export async function logout(token: string): Promise<void> {
   await fetch(`${API_BASE_URL}/auth/logout`, {
     method: "POST",
+    signal: AbortSignal.timeout(5000),
     headers: {
       Authorization: `Bearer ${token}`,
     },
