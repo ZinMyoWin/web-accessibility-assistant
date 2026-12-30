@@ -23,7 +23,7 @@ export async function signup(payload: {
   email: string
   password: string
 }): Promise<string> {
-  return postForMessage("/auth/signup", payload)
+  return postForMessage("signup", payload)
 }
 
 export async function fetchCurrentUser(token: string): Promise<AuthUser> {
@@ -42,14 +42,14 @@ export async function fetchCurrentUser(token: string): Promise<AuthUser> {
 }
 
 export async function requestPasswordReset(email: string): Promise<string> {
-  return postForMessage("/auth/forgot-password", { email })
+  return postForMessage("forgot-password", { email })
 }
 
 export async function resetPassword(
   token: string,
   password: string
 ): Promise<string> {
-  return postForMessage("/auth/reset-password", { token, password })
+  return postForMessage("reset-password", { token, password })
 }
 
 export async function logout(token: string): Promise<void> {
@@ -62,11 +62,12 @@ export async function logout(token: string): Promise<void> {
   })
 }
 
+/** Goes through our website server, see app/api/account/[action]/route.ts. */
 async function postForMessage(
-  path: string,
+  action: "signup" | "forgot-password" | "reset-password",
   payload: Record<string, string>
 ): Promise<string> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(`/api/account/${action}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

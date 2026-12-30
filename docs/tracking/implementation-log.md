@@ -1,5 +1,14 @@
 # Implementation Log
 
+## 2026-12-31 - Account emails: three fixes after the review
+
+- **A failed reset email costs nothing.** Before, the new link was saved and older links were ended before the email was sent. After four failed emails nothing was sent anymore, and the link that did arrive was dead. Now a link whose email failed is deleted, and older links end only after a new email was sent.
+- **The limit of 5 reset emails also holds for requests at the same moment.** Before, 20 requests at once could send more than 5 emails, because they all counted before any of them had saved its link. Now they count one after the other (a lock on the user's row).
+- **"Forgot password?" is honest.** When the email settings are missing, it answers 503 "We cannot send emails right now" for every address. Before, it said that a link was sent.
+- **Sign-up counts per visitor again.** Sign-up, "Forgot password?" and "choose a new password" now go through the website server (`/api/account/...`), like login. It tells the API who the visitor is, so one person cannot use up the limit of everybody. This works on Vercel, with the same `OAUTH_PROXY_SECRET` on both sides. Elsewhere, such as in Docker, all visitors share one limit.
+
+There is no new setting and no new migration. The [account email guide](../guides/account-emails.md) explains the details.
+
 ## 2026-12-30 - Account emails and confirmed addresses
 
 This solves the two email problems that the audit left open. The full story, with examples and setup steps, is in the [account email guide](../guides/account-emails.md).

@@ -13,7 +13,7 @@ Successful routes shown here use the default HTTP 200 unless a handler or framew
 ### CORS and rate-limit helpers
 
 * `get_allowed_origins()` starts with local frontend origins, adds configured frontend/extra origins, removes trailing slashes and duplicates, and returns a list. `get_allowed_origin_regex()` returns a configured regular expression or `None`. They run while CORS middleware is installed; middleware allows credentials and all methods/headers for origins it accepts. CORS controls browser cross-origin access; it is not a replacement for authentication.
-* `_client_ip(request)` returns the socket peer host or `"unknown"`. `_enforce_rate_limit(request, *, scope, identity)` calls the [rate limiter](../../backend/app/services/rate_limit.py) and returns normally when allowed; otherwise it increments a metric and raises 429 with a `Retry-After` header. Signup, login and forgot-password pass the peer IP; scan submission passes the authenticated user ID. The buckets are per process, and deployments behind a proxy must account for which peer address is seen.
+* `_client_ip(request)` returns the visitor's address that our website server sent with the right secret. Otherwise it returns the socket peer host or `"unknown"`. `_enforce_rate_limit(request, *, scope, identity)` calls the [rate limiter](../../backend/app/services/rate_limit.py) and returns normally when allowed; otherwise it increments a metric and raises 429 with a `Retry-After` header. The account forms use `_client_ip`; scan submission passes the authenticated user ID. The buckets are per process.
 * `_get_bearer_token(authorization)` requires a nonempty `Bearer ` value or raises 401. `_get_user_from_authorization_header(db, authorization)` calls it, then `get_user_for_token`; a missing, expired, revoked or invalid session produces 401. It returns the user model, not just an unchecked ID.
 
 ## Public diagnostic routes
@@ -52,7 +52,7 @@ Accepts a trusted frontend-forwarded profile containing email, name and `google_
 
 ### `POST /auth/forgot-password` and `/auth/reset-password`
 
-`forgot_password` accepts email and applies the auth limit. The answer is the same for known and unknown addresses. For a known user it stores the hash of a new token, makes older unused ones invalid, and emails the link **after** the answer has been sent. Waiting for Brevo would make the answer slower only for real accounts, and that would give them away. One address gets at most 5 links an hour.
+`forgot_password` accepts email and applies the auth limit. It answers 503 when the settings do not allow any email. This check comes before the account lookup, so the answer is the same for known and unknown addresses. For a known user, the link is made and emailed **after** the answer has been sent. Extra work before the answer would make it slower only for real accounts, and that would give them away. One address gets at most 5 links an hour. Emails that failed do not count, and older links end only when a newer email was sent.
 
 `reset_password` accepts a token and a new password, hashes the token and finds an unused, unexpired record. Missing/invalid/expired records produce 400. It stores the new password hash, ends all sessions and makes unused reset links invalid. For an unconfirmed account it does the same safe takeover as Google sign-in and confirms the address. These steps are separate commits. See [password-reset details](backend-data-and-services.md#password-reset-what-actually-happens).
 

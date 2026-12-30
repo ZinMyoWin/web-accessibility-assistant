@@ -418,7 +418,7 @@ Current responsibilities:
 
 ### `backend/app/services/rate_limit.py`
 
-In-process token-bucket rate limiter for `POST /scan/page` (per authenticated user) and `/auth/signup`, `/auth/login`, `/auth/verify-email`, `/auth/forgot-password`, `/auth/reset-password` (per visitor). On Vercel, the website sends the visitor's address together with `OAUTH_PROXY_SECRET`. The API ignores an address that comes without this secret, because anybody can write such a header.
+In-process token-bucket rate limiter for `POST /scan/page` (per authenticated user) and `/auth/signup`, `/auth/login`, `/auth/verify-email`, `/auth/forgot-password`, `/auth/reset-password` (per visitor on Vercel). The browser sends these forms to the website server, not to the API: login and email confirmation through Auth.js, the other three through `frontend/src/app/api/account/[action]/route.ts`. On Vercel, the website server adds the visitor's address together with `OAUTH_PROXY_SECRET`. The API ignores an address that comes without this secret, because anybody can write such a header. Outside Vercel, or when the secret is not set on both sides, all visitors share the limit of the website server.
 
 Current responsibilities:
 
@@ -1069,11 +1069,11 @@ Configuration is read from environment variables; secrets must not be committed.
 | Variable | Used By | Meaning |
 |---|---|---|
 | `NEXT_PUBLIC_API_BASE_URL` | `frontend/src/lib/api.ts` | Browser-facing FastAPI URL |
-| `AUTH_API_BASE_URL` | `frontend/src/lib/auth-options.ts` | Server-side FastAPI URL used by Auth.js |
+| `AUTH_API_BASE_URL` | `frontend/src/lib/api-server.ts` | Server-side FastAPI URL used by Auth.js and by the sign-up and password forms |
 | `AUTH_SECRET` | Auth.js | Signs the frontend session JWT |
 | `NEXTAUTH_URL` | Auth.js | Public frontend base URL |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `auth-options.ts` | Enable Google sign-in when both are set |
-| `OAUTH_PROXY_SECRET` | frontend and backend | Authenticates the trusted server-to-server `/auth/google` exchange |
+| `OAUTH_PROXY_SECRET` | frontend and backend | Authenticates the trusted server-to-server `/auth/google` exchange, and the visitor address used for the auth rate limit |
 
 ### Backend and worker
 
@@ -1270,7 +1270,8 @@ Do not replace the container command with direct `uvicorn`. That bypasses `backe
 - `AUTH_API_BASE_URL`: backend URL reachable from the Vercel server runtime
 - `AUTH_SECRET`: stable frontend session secret
 - `NEXTAUTH_URL`: deployed frontend URL
-- Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and matching `OAUTH_PROXY_SECRET` only when Google sign-in is enabled
+- Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` only when Google sign-in is enabled
+- Always set `OAUTH_PROXY_SECRET`, with the same value as on the API. The API needs it to count sign-up, login and password attempts per visitor
 
 ### Deployment verification
 

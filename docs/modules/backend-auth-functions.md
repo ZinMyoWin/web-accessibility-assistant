@@ -83,11 +83,11 @@ All routes below get a SQLAlchemy session from `get_db_session`. That dependency
 
 ### `forgot_password(request, http_request, db)` — `POST /auth/forgot-password`
 
-**What and where used:** Starts a password reset and returns the same `MessageResponse` whether or not the email exists. It uses the auth rate limit.
+**What and where used:** Starts a password reset and returns the same `MessageResponse` whether or not the email exists. It uses the auth rate limit. If no email can be sent at all, it raises HTTP 503 before it looks for the account.
 
-**How:** For a known user with fewer than 5 links in the last hour, `generate_reset_token` produces a raw random token, its SHA-256 hash and an expiry. Older unused tokens become invalid and the new hash is stored. FastAPI's `BackgroundTasks` (work that runs after the answer was sent) then calls `_send_reset_link`.
+**How:** For a known user, FastAPI's `BackgroundTasks` (work that runs after the answer was sent) calls `_send_reset_link`. It makes a random token with `generate_reset_token`, saves its hash with `reserve_password_reset_link` and sends the email. Then it calls `keep_reset_link` if the email was sent, or `drop_reset_link` if it failed. The link is saved **before** sending, so that several requests at the same moment count each other. No database connection is held while the email is on its way.
 
-**Failure and edge cases:** If the email cannot be sent, the visitor still sees the general message and the reason is in the API log. A failure between the two commits can invalidate old tokens without creating a usable replacement; asking again fixes it.
+**Failure and edge cases:** If Brevo refuses the email, the visitor still sees the general message and the reason is in the API log. The new link is deleted and older links keep working. If the server stops during sending, the new link stays saved and counts towards the limit for an hour; older links keep working.
 
 ### `reset_password(request, db)` — `POST /auth/reset-password`
 
@@ -103,7 +103,7 @@ All routes below get a SQLAlchemy session from `get_db_session`. That dependency
 | --- | --- |
 | `_get_bearer_token(authorization)` | Requires a header beginning with the case-sensitive prefix `Bearer ` and a nonempty token after trimming; returns that token or raises HTTP 401. Called by logout and `_get_user_from_authorization_header`. |
 | `_get_user_from_authorization_header(db, authorization)` | Calls the bearer parser and `get_user_for_token`; returns a `User`, or raises HTTP 401 if the token cannot resolve to an active session. Used by `/auth/me` and protected scan, history, preferences and repair routes. |
-| `_client_ip(request)` | Returns the socket peer host or `unknown`; used as the identity for signup, login and forgot-password limiting. Behind a proxy, requests may share the proxy address. |
+| `_client_ip(request)` | Returns the visitor's address that our website server sent together with `OAUTH_PROXY_SECRET`, or else the socket peer host or `unknown`. Used as the identity for the limit of all account forms. Without the secret, requests may share the address of a proxy. |
 | `_enforce_rate_limit(request, scope, identity)` | Calls the [rate-limit service](../../backend/app/services/rate_limit.py), returns normally when allowed and otherwise records a metric and raises HTTP 429 with `Retry-After`. The in-memory limiter is per process, not a shared global limit. The `request` argument is not otherwise used by this function. |
 | `_start_session(db, user)` | Creates the signed token and the saved session, and returns `AuthResponse`. Used by login, email confirmation and Google sign-in. |
 | `_send_confirmation_link(db, user)` | Saves a new link and emails it, at most 5 times an hour. Older links keep working, because emails can arrive late. Raises HTTP 503 when the email cannot be sent. |
@@ -139,8 +139,10 @@ These functions are in [auth_repository.py](../../backend/app/repositories/auth_
 | `create_email_verification_token(...)`, `get_valid_email_verification_token(session, token_hash)` | Save and find a confirmation link by its hash. An expired link is not found. |
 | `count_recent_links(session, model, user)` | Counts links of one kind made in the last hour. Used for the limit of 5. |
 | `update_user_password(session, user, password_hash)` | Replaces the user's hash, ends all open sessions, commits and returns the user. |
-| `create_password_reset_token(session, user, token_hash, expires_at)` | Inserts the hash and expiry for a user, commits, refreshes and returns the row. Called by forgot-password after previous unused tokens are invalidated. |
-| `invalidate_unused_password_reset_tokens(session, user)` | Selects all this user's rows whose `used_at` is empty, including expired rows, sets the current UTC timestamp, commits, and returns the number changed. Called by forgot-password and reset. |
+| `create_password_reset_token(session, user, token_hash, expires_at)` | Inserts the hash and expiry for a user, commits and returns the row. Called by `reserve_password_reset_link`. |
+| `reserve_password_reset_link(session, user_id, token_hash, expires_at, max_per_hour)` | Locks the user's row, counts recent links and saves a new one. Returns its ID and the IDs of the older unused links, or `None` at the limit. |
+| `keep_reset_link(session, link)`, `drop_reset_link(session, link)` | Finish a reserved link. After a sent email, the older links end. After a failed one, the new link is deleted. |
+| `invalidate_unused_password_reset_tokens(session, user)` | Selects all this user's rows whose `used_at` is empty, including expired rows, sets the current UTC timestamp, commits, and returns the number changed. Called by reset and by `claim_unconfirmed_account`. |
 | `get_valid_reset_token(session, token_hash)` | Selects a matching unused, unexpired token and eagerly loads its user. Returns the row or `None`; it does not lock or consume it. Reset calls it. |
 | `consume_reset_token(session, reset_token)` | Marks a supplied token used and commits; returns `None`. No application caller was found in the inspected repository search. The reset route instead invalidates all unused tokens. |
 | `create_user_session(session, user, token_jti, expires_at)` | Hashes the token identifier, inserts the user session and expiry, commits, refreshes and returns it. Signup, login and Google auth call it after signing a token. |

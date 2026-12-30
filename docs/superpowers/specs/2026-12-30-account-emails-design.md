@@ -39,11 +39,11 @@ It is the same situation as with Google: the person who can read the inbox arriv
 
 `EMAIL_DELIVERY` has three values:
 
-- `off` (default): nothing is sent or printed. Sign-up answers "not available". A missing setting must never quietly switch the check off.
+- `off` (default): nothing is sent or printed. Sign-up and "Forgot password" answer "not available". A missing setting must never quietly switch the check off.
 - `log`: for your own computer. The email is printed in the API window. Nothing leaves the computer.
 - `brevo`: real emails. Needs `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS` and `FRONTEND_BASE_URL`.
 
-One address gets at most 5 emails of each kind per hour, so nobody can flood a stranger's inbox. "Forgot password" sends after the answer has gone out, so the answer time does not show whether an account exists.
+One address gets at most 5 emails of each kind per hour, so nobody can flood a stranger's inbox. "Forgot password" sends after the answer has gone out, so the answer time does not show whether an account exists. Emails that failed do not count, and they do not end an older link that works.
 
 ## Not included
 

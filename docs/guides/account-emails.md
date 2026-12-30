@@ -52,11 +52,34 @@ In the story, Bob is locked out completely. If the unconfirmed account was reall
 
 ### "Forgot password?"
 
-The link works once, for 1 hour. The page always gives the same answer, so nobody can use it to find out who has an account. For an unconfirmed account, a reset does the same safe takeover as Google, because the person who opened the link owns the inbox.
+The link works once, for 1 hour. The page gives the same answer for every address, so nobody can use it to find out who has an account.
+
+If the email settings are missing, the page says "We cannot send emails right now". It says this for every address too, because the API looks at its settings before it looks for the account.
+
+**What if Brevo refuses one email?** The page still says "sent", because the API sends the email after it has answered. The reason is in the API log. A failed email costs you nothing:
+
+1. Anna asks for a link at 10:00. It arrives.
+2. She asks again at 10:05, but Brevo has a problem and the email fails. The API deletes this second link, so it does not count towards the limit below.
+3. The link from 10:00 still works.
+4. At 10:10 she asks once more, and this email is sent. Only now does the link from 10:00 stop working. The newest link is the one to use.
+
+When she sets a new password, all her other reset links stop working.
+
+For an unconfirmed account, a reset does the same safe takeover as Google, because the person who opened the link owns the inbox.
 
 ### Limits
 
-One address gets at most 5 emails of each kind per hour. This stops somebody from filling a stranger's inbox. The links you already have keep working.
+**Emails:** one address gets at most 5 emails of each kind per hour. This stops somebody from filling a stranger's inbox. Emails that failed do not count. When the limit is reached, no new email is sent, and the newest link you have keeps working.
+
+**Attempts:** a visitor can try to sign up, log in, confirm or reset at most 10 times a minute, all together. To count per visitor, the API must know who is asking. These forms therefore take this way:
+
+1. Your browser sends the form to our own website, for example to `/api/account/signup`.
+2. Vercel, which runs the website, knows your internet address. The website server adds it, together with the secret `OAUTH_PROXY_SECRET`, and passes the form on to the API.
+3. The API checks the secret and counts the attempt for your address. Without the right secret it ignores the address, because anybody could invent one.
+
+It is like a receptionist who writes your name on a form before passing it on. The office only trusts forms with the receptionist's stamp. The stamp (the secret) stays at the desk: your browser never gets it.
+
+**This needs the same `OAUTH_PROXY_SECRET` on Vercel and on the API.** Without it, and outside Vercel (for example with Docker), all visitors share one limit of 10 a minute.
 
 ## On your own computer
 
@@ -117,10 +140,11 @@ Look at the log of the API first. It never shows links (except in `log` mode) or
 | What you see | Why | What to do |
 | --- | --- | --- |
 | Warning at start: "Sign-up, email confirmation and password reset do not work" | A setting is missing. The first sentence says which one. | Add the setting and restart. |
-| "We cannot send emails right now" at sign-up | The same, or Brevo refused the email. | Read the line "Brevo refused an email" in the log. |
+| "We cannot send emails right now" at sign-up or "Forgot password?" | The same. At sign-up it can also mean that Brevo refused the email. | Read the line "Brevo refused an email" in the log. |
 | `Brevo refused an email (401)` with "unrecognised IP" | Brevo does not know your server. | Step 5 above. |
 | `Brevo refused an email (401)` with "Key not found" | The key is wrong or was deleted. | Make a new key. |
-| No error, but no email | It is in spam, or the limit of 5 per hour is reached. | Look in spam. In Brevo, open **Transactional → Logs**. |
+| No error, but no email | It is in spam, the limit of 5 per hour is reached, or Brevo refused a reset email. | Look in spam and in the API log. In Brevo, open **Transactional → Logs**. |
+| "Too many authentication attempts" although you tried once | All visitors share one limit. | Set the same `OAUTH_PROXY_SECRET` on Vercel and on the API. |
 | The link opens `localhost` | `FRONTEND_BASE_URL` has the wrong value. | Set it to the real website address. |
 
 ## Where is the code?
@@ -130,6 +154,8 @@ Look at the log of the API first. It never shows links (except in `log` mode) or
 | [email_service.py](../../backend/app/services/email_service.py) | Reads the settings, writes the text and sends or prints the email. |
 | [api/auth.py](../../backend/app/api/auth.py) | The rules: when to send, when to refuse, when to log in. |
 | [auth_repository.py](../../backend/app/repositories/auth_repository.py) | Saves and finds links. `claim_unconfirmed_account` is the safe takeover. |
+| [api/account/\[action\]/route.ts](<../../frontend/src/app/api/account/[action]/route.ts>) | Runs on the website server. Passes the sign-up and password forms on to the API. |
+| [api-server.ts](../../frontend/src/lib/api-server.ts) | `visitorHeaders` adds the visitor's address and the secret. |
 | [migration f077](../../backend/alembic/versions/9848b576f077_add_email_verification.py) | Adds `users.email_verified_at` and the table `email_verification_tokens`. |
 | [verify-email/page.tsx](<../../frontend/src/app/(auth)/verify-email/page.tsx>) | The page behind the confirmation link. |
 | [test_account_emails.py](../../backend/tests/test_account_emails.py) | One test for each rule on this page. |

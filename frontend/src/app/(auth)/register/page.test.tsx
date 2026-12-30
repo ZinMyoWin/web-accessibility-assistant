@@ -40,7 +40,7 @@ describe.each([["/register", RegisterPage], ["/signup", SignupPage]])("sign-up o
     await waitFor(() => expect(heading).toHaveFocus())
     expect(screen.getByText("anna@example.com")).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/auth\/signup$/)
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/account/signup")
   })
 
   it.each([

@@ -234,7 +234,7 @@ AccessAudit scans a webpage, detects accessibility (WCAG) problems with a mix of
 
 ## Appendix B — Frontend page routes
 
-`/`, `/about`, `/login`, `/register`, `/forgot-password`, `/reset-password`, `/signup` (legacy), `/dashboard`, `/issues`, `/scan-history`, `/reports`, `/preferences`, plus `/api/auth/[...nextauth]`.
+`/`, `/about`, `/login`, `/register`, `/forgot-password`, `/reset-password`, `/signup` (legacy), `/dashboard`, `/issues`, `/scan-history`, `/reports`, `/preferences`, plus `/api/auth/[...nextauth]` and `/api/account/[action]`.
 
 ## Appendix C — Database tables (7)
 

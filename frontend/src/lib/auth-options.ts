@@ -1,11 +1,9 @@
 import type { AuthOptions, User } from "next-auth"
 import CredentialsProvider from "next-auth/providers/credentials"
 import GoogleProvider from "next-auth/providers/google"
-import { API_BASE_URL } from "@/lib/api"
+import { AUTH_API_BASE_URL, visitorHeaders } from "@/lib/api-server"
 import type { AuthResponse } from "@/lib/auth"
 import type { AuthErrorCode } from "@/lib/auth-errors"
-
-const AUTH_API_BASE_URL = process.env.AUTH_API_BASE_URL ?? API_BASE_URL
 
 // Session lifetimes (seconds). The backend session JWT expires in 7 days, so we
 // cap the "remember me" lifetime to match; without it we use a short-lived
@@ -26,18 +24,6 @@ type Credentials = {
 /** Throwing an error with a code makes NextAuth send that code to the login page. */
 function authError(code: AuthErrorCode): Error {
   return new Error(code)
-}
-
-/**
- * Tell the backend which visitor is logging in, so its limit counts attempts
- * per visitor. Vercel sets `x-real-ip` itself and overwrites what a visitor
- * sends. Elsewhere the header could be invented, so it is not used.
- */
-function visitorHeaders(headers: Record<string, unknown> | undefined): Record<string, string> {
-  const visitorIp = headers?.["x-real-ip"]
-  const proxySecret = process.env.OAUTH_PROXY_SECRET
-  if (!process.env.VERCEL || !proxySecret || typeof visitorIp !== "string") return {}
-  return { "X-Client-IP": visitorIp, "X-OAuth-Proxy-Secret": proxySecret }
 }
 
 /**
@@ -107,7 +93,7 @@ const providers: AuthOptions["providers"] = [
 
       const response = await fetch(`${AUTH_API_BASE_URL}/auth/${token ? "verify-email" : "login"}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...visitorHeaders(request?.headers) },
+        headers: { "Content-Type": "application/json", ...visitorHeaders(request?.headers?.["x-real-ip"]) },
         body: JSON.stringify(token ? { token, password } : { email, password }),
       }).catch(() => {
         throw authError("unavailable")
