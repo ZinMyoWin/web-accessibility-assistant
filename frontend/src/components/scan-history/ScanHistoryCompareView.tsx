@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { fetchSavedScan, type SavedScanDetail, type SavedScanIssue } from "@/lib/saved-scans"
+import { compareScanIssues } from "@/lib/scan-comparison"
 import { useAuth } from "@/lib/contexts/AuthContext"
 import { cn } from "@/lib/utils"
 
@@ -19,15 +20,6 @@ function formatDate(iso: string) {
     hour: "2-digit",
     minute: "2-digit",
   })
-}
-
-function getIssueKey(issue: SavedScanIssue) {
-  const locator =
-    issue.dom_path?.trim() ||
-    issue.source_hint?.trim() ||
-    issue.element.trim()
-  const text = issue.text_preview?.trim() || ""
-  return `${issue.rule_id}::${locator}::${text}`
 }
 
 export function ScanHistoryCompareView({ compareIds, onBack }: ScanHistoryCompareViewProps) {
@@ -98,29 +90,11 @@ export function ScanHistoryCompareView({ compareIds, onBack }: ScanHistoryCompar
 
   const [oldScan, newScan] = scans
 
-  // Calculate issue diffs
-  const oldIssuesMap = new Map(oldScan.issues.map((i) => [getIssueKey(i), i]))
-  const newIssuesMap = new Map(newScan.issues.map((i) => [getIssueKey(i), i]))
-
-  const resolvedIssues: SavedScanIssue[] = []
-  const newIssues: SavedScanIssue[] = []
-  const persistentIssues: SavedScanIssue[] = []
-
-  // Check what was resolved or persisted
-  for (const [key, oldIssue] of oldIssuesMap) {
-    if (newIssuesMap.has(key)) {
-      persistentIssues.push(oldIssue)
-    } else {
-      resolvedIssues.push(oldIssue)
-    }
-  }
-
-  // Check what is new
-  for (const [key, newIssue] of newIssuesMap) {
-    if (!oldIssuesMap.has(key)) {
-      newIssues.push(newIssue)
-    }
-  }
+  const {
+    resolved: resolvedIssues,
+    persistent: persistentIssues,
+    added: newIssues,
+  } = compareScanIssues(oldScan.issues, newScan.issues)
 
   const oldScore = oldScan.score
   const newScore = newScan.score

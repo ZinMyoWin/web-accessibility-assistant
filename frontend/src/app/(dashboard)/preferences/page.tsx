@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
+import { Button } from "@/components/ui/button"
 import { PreferencesNav } from "@/components/preferences/PreferencesNav"
 import { AiProviderSection } from "@/components/preferences/AiProviderSection"
 import { CrawlDefaultsSection } from "@/components/preferences/CrawlDefaultsSection"
@@ -13,7 +14,7 @@ import { Auth0LinkSection } from "@/components/preferences/Auth0LinkSection"
 import { usePreferences, type AppPreferences } from "@/lib/contexts/PreferencesContext"
 
 export default function PreferencesPage() {
-  const { preferences, isLoading, updatePreferences, clearScanHistory, resetPreferences } = usePreferences()
+  const { preferences, isLoading, error, reloadPreferences, updatePreferences, clearScanHistory, resetPreferences } = usePreferences()
   const [activeSection, setActiveSection] = useState("sec-ai")
   const [dirty, setDirty] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
@@ -58,6 +59,18 @@ export default function PreferencesPage() {
   function handleDiscard() {
     setDraft(preferences)
     setDirty(false)
+  }
+
+  // Showing the default values here would let "Save" replace the real settings.
+  if (error && !isLoading) {
+    return (
+      <div className="flex min-h-[360px] flex-col items-center justify-center gap-4 px-4 text-center">
+        <p role="alert" className="text-sm text-foreground">
+          Your preferences could not be loaded. The server may be starting up. Nothing was changed.
+        </p>
+        <Button variant="outline" onClick={reloadPreferences}>Try again</Button>
+      </div>
+    )
   }
 
   if (isLoading || !draft) {

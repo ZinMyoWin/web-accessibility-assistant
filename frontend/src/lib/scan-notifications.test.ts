@@ -8,6 +8,7 @@ const allEnabled = {
   notify_on_scan_complete: true,
   notify_on_scan_failed: true,
   notify_on_high_severity: true,
+  notify_severities: ["high"],
   notify_score_threshold_enabled: true,
   notify_score_threshold: 80,
 }
@@ -16,6 +17,7 @@ const allDisabled = {
   notify_on_scan_complete: false,
   notify_on_scan_failed: false,
   notify_on_high_severity: false,
+  notify_severities: ["high"],
   notify_score_threshold_enabled: false,
   notify_score_threshold: 80,
 }
@@ -59,6 +61,24 @@ describe("evaluateScanNotifications", () => {
       "scan-complete",
       "high-severity",
     ])
+  })
+
+  it("does not call a score that equals the threshold below it", () => {
+    const at = (score: number) => evaluateScanNotifications({
+      status: "complete", summary, score, preferences: { ...allDisabled, notify_score_threshold_enabled: true },
+    })
+    expect(at(80)).toEqual([])
+    expect(at(79)).toHaveLength(1)
+  })
+
+  it("alerts on the severities that the user selected", () => {
+    const titles = (severities: string[]) => evaluateScanNotifications({
+      status: "complete", summary,
+      preferences: { ...allDisabled, notify_on_high_severity: true, notify_severities: severities },
+    }).map((item) => item.title)
+    expect(titles(["medium"])).toEqual(["1 medium-severity issue found"])
+    expect(titles(["high", "low"])).toEqual(["2 high, 1 low severity issues found"])
+    expect(titles([])).toEqual([])
   })
 
   it("respects disabled notification preferences", () => {

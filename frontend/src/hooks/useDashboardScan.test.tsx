@@ -41,6 +41,7 @@ const preferences = {
   notify_on_scan_complete: true,
   notify_on_scan_failed: true,
   notify_on_high_severity: false,
+  notify_severities: ["high"],
   notify_score_threshold_enabled: false,
   notify_score_threshold: 70,
 }
