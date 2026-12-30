@@ -1,11 +1,25 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
+import re
+from pathlib import Path
 from urllib.request import urlopen
 
 from app.schemas.scan import ScanIssue
 
+logger = logging.getLogger(__name__)
+
 AXE_CDN_URL = "https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.10.2/axe.min.js"
+AXE_ASSET_PATH = Path(__file__).resolve().parent.parent / "assets" / "axe.min.js"
+AXE_SCRIPT_PATH_ENV = "AXE_SCRIPT_PATH"
+
+DEFAULT_WCAG_STANDARD = "wcag21aa"
+BEST_PRACTICE_TAG = "best-practice"
+
+# axe-core tag values are version + conformance-level (for example wcag21aa).
+_WCAG_STANDARD_PATTERN = re.compile(r"^(2|21|22)(a{1,3})$")
 
 AXE_IMPACT_TO_SEVERITY: dict[str, str] = {
     "critical": "high",
@@ -27,31 +41,145 @@ OVERLAP_AXE_TO_CUSTOM: dict[str, str] = {
     "heading-order": "heading-order",
 }
 
+# Our own checks look for something else under the same name, so an axe-core
+# finding of these rules is always new information:
+# - link-name: axe-core finds links with no name, our check finds vague names.
+# - html-lang-valid: axe-core finds an invalid lang, our check a missing one.
+DISTINCT_AXE_RULES = frozenset({"link-name", "html-lang-valid"})
+
+# Separates the parts of a path that goes into a web component (shadow DOM).
+SHADOW_PATH_SEPARATOR = " >>> "
+
 _axe_script_cache: str | None = None
 
 
+def _local_axe_script_paths() -> list[Path]:
+    """Path candidates for the vendored axe-core asset, override first."""
+    paths: list[Path] = []
+    override = os.getenv(AXE_SCRIPT_PATH_ENV, "").strip()
+    if override:
+        paths.append(Path(override))
+    paths.append(AXE_ASSET_PATH)
+    return paths
+
+
+def _read_local_axe_script() -> str | None:
+    for path in _local_axe_script_paths():
+        try:
+            script = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if script.strip():
+            return script
+    return None
+
+
+def _download_axe_script() -> str:
+    logger.warning(
+        "Vendored axe-core asset not found or unreadable; falling back to CDN %s",
+        AXE_CDN_URL,
+    )
+    with urlopen(AXE_CDN_URL, timeout=15) as response:
+        return response.read().decode("utf-8")
+
+
 def _get_axe_script() -> str:
-    """Download and cache the axe-core script in memory."""
+    """Load the axe-core script from the vendored asset, falling back to the CDN.
+
+    The result is cached in memory for the lifetime of the process, so the
+    first scan in a worker pays any load cost and every later scan is free.
+    """
     global _axe_script_cache
     if _axe_script_cache is None:
-        with urlopen(AXE_CDN_URL, timeout=15) as response:
-            _axe_script_cache = response.read().decode("utf-8")
+        script = _read_local_axe_script()
+        if script is None:
+            script = _download_axe_script()
+        _axe_script_cache = script
     return _axe_script_cache
 
 
-def run_axe_core(page) -> list[ScanIssue]:
+def warm_axe_cache() -> bool:
+    """Preload the axe-core script so the first user scan does not pay for it."""
+    try:
+        _get_axe_script()
+    except Exception:
+        logger.warning("Could not warm the axe-core script cache", exc_info=True)
+        return False
+    return True
+
+
+def _parse_wcag_standard(wcag_standard: str) -> tuple[str, str] | None:
+    normalized = (wcag_standard or "").strip().lower().replace("wcag", "").replace(".", "")
+    match = _WCAG_STANDARD_PATTERN.fullmatch(normalized)
+    if match is None:
+        return None
+    return match.group(1), match.group(2)
+
+
+def effective_wcag_standard(value: str) -> str:
+    parsed = _parse_wcag_standard(value)
+    return f"wcag{parsed[0]}{parsed[1]}" if parsed else DEFAULT_WCAG_STANDARD
+
+
+def build_axe_tag_values(
+    wcag_standard: str = DEFAULT_WCAG_STANDARD,
+    include_best_practices: bool = True,
+) -> list[str]:
+    """Translate a saved WCAG preference into axe-core ``runOnly`` tag values.
+
+    Base coverage is WCAG 2.0 A/AA. Selecting a newer standard adds that
+    version's A/AA tags, AAA selections add the matching AAA tags, and A-only
+    selections omit every AA tag. The ``best-practice`` tag is opt-out.
+    Unknown values fall back to the default standard.
+    """
+    version_level = _parse_wcag_standard(wcag_standard) or _parse_wcag_standard(
+        DEFAULT_WCAG_STANDARD
+    )
+    version, level = version_level or ("21", "aa")
+
+    tags = ["wcag2a"]
+    if level in {"aa", "aaa"}:
+        tags.append("wcag2aa")
+    if level == "aaa":
+        tags.append("wcag2aaa")
+
+    if version in {"21", "22"}:
+        tags.append(f"wcag{version}a")
+        if level in {"aa", "aaa"}:
+            tags.append(f"wcag{version}aa")
+        if level == "aaa":
+            tags.append(f"wcag{version}aaa")
+
+    if include_best_practices:
+        tags.append(BEST_PRACTICE_TAG)
+
+    return tags
+
+
+def run_axe_core(
+    page,
+    *,
+    wcag_standard: str = DEFAULT_WCAG_STANDARD,
+    include_best_practices: bool = True,
+) -> list[ScanIssue]:
     """Inject axe-core into a Playwright page and return detected issues."""
     script = _get_axe_script()
     page.evaluate(script)
 
+    tag_values = build_axe_tag_values(wcag_standard, include_best_practices)
+    tag_values_json = json.dumps(tag_values)
+    # Keep all violation nodes and limit detail for results the scanner discards.
+    # axe-core is not loaded inside iframes, so asking them only costs waiting time.
     raw_results = page.evaluate(
-        """
-        () => axe.run(document, {
-            runOnly: {
+        f"""
+        () => axe.run(document, {{
+            resultTypes: ['violations'],
+            iframes: false,
+            runOnly: {{
                 type: 'tag',
-                values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice']
-            }
-        })
+                values: {tag_values_json}
+            }}
+        }})
         """
     )
 
@@ -76,8 +204,7 @@ def _map_axe_results(raw_results: dict) -> list[ScanIssue]:
             if len(html_snippet) > 200:
                 html_snippet = html_snippet[:197] + "..."
 
-            target_selectors = node.get("target", [])
-            dom_path = target_selectors[0] if target_selectors else None
+            dom_path = _build_target_path(node.get("target", []))
 
             recommendation = _build_recommendation(node, help_url)
 
@@ -95,6 +222,20 @@ def _map_axe_results(raw_results: dict) -> list[ScanIssue]:
             )
 
     return issues
+
+
+def _build_target_path(target: list) -> str | None:
+    """Turn an axe-core target into one text path.
+
+    axe-core gives a plain selector for normal elements. For an element inside
+    a web component it gives a list: the component first, then the element.
+    """
+    if not target:
+        return None
+    selector = target[0]
+    if isinstance(selector, (list, tuple)):
+        return SHADOW_PATH_SEPARATOR.join(str(part) for part in selector)
+    return str(selector)
 
 
 def _build_recommendation(node: dict, help_url: str) -> str:
@@ -172,15 +313,16 @@ def merge_issues(
     """Merge custom and axe-core issues, deduplicating overlapping rules.
 
     For overlapping rules, the custom issue is kept (it has line/column info)
-    and enriched with WCAG criteria from axe-core. Axe-only rules are appended.
+    and enriched with WCAG criteria from axe-core. An axe-core issue is dropped
+    only when a custom issue really reports the same problem.
     """
     overlapping_custom_ids = set(OVERLAP_AXE_TO_CUSTOM.values())
-    overlapping_axe_ids = set(OVERLAP_AXE_TO_CUSTOM.keys())
+    reported_custom_ids = {issue.rule_id for issue in custom_issues}
 
     axe_wcag_by_rule: dict[str, list[str]] = {}
     for issue in axe_issues:
         custom_id = OVERLAP_AXE_TO_CUSTOM.get(issue.rule_id)
-        if custom_id and issue.wcag_criteria:
+        if custom_id and issue.wcag_criteria and issue.rule_id not in DISTINCT_AXE_RULES:
             existing = axe_wcag_by_rule.get(custom_id, [])
             for tag in issue.wcag_criteria:
                 if tag not in existing:
@@ -199,7 +341,19 @@ def merge_issues(
         merged.append(issue)
 
     for issue in axe_issues:
-        if issue.rule_id not in overlapping_axe_ids:
+        if not _is_covered_by_custom_issue(issue, reported_custom_ids):
             merged.append(issue)
 
     return merged
+
+
+def _is_covered_by_custom_issue(issue: ScanIssue, reported_custom_ids: set[str]) -> bool:
+    if issue.rule_id in DISTINCT_AXE_RULES:
+        return False
+    if OVERLAP_AXE_TO_CUSTOM.get(issue.rule_id) not in reported_custom_ids:
+        return False
+    # The custom checks read the page's HTML text. They cannot see inside web
+    # components, and an image check there only looks for a missing alt.
+    if SHADOW_PATH_SEPARATOR in (issue.dom_path or ""):
+        return False
+    return not (issue.rule_id == "image-alt" and re.search(r"\salt(=|\s|>)", issue.element))

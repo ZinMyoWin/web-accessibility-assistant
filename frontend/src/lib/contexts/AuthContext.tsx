@@ -12,6 +12,7 @@ import {
   useSession,
 } from "next-auth/react"
 import { logout, type AuthUser } from "@/lib/auth"
+import { authErrorMessage } from "@/lib/auth-errors"
 
 type AuthStatus = "loading" | "authenticated" | "anonymous"
 
@@ -25,6 +26,7 @@ type AuthContextValue = {
     remember?: boolean
   ) => Promise<void>
   signUp: (name: string, email: string, password: string) => Promise<void>
+  signInWithGoogle: (callbackUrl?: string) => Promise<void>
   signOut: () => Promise<void>
 }
 
@@ -66,7 +68,7 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
     })
 
     if (!response?.ok) {
-      throw new Error("Invalid email or password.")
+      throw new Error(authErrorMessage(response?.error, "Invalid email or password."))
     }
   }
 
@@ -80,13 +82,21 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
     })
 
     if (!response?.ok) {
-      throw new Error("Unable to create account. The email may already be registered.")
+      throw new Error(authErrorMessage(response?.error, "Unable to create account. Check your details and try again."))
     }
+  }
+
+  async function signInWithGoogle(callbackUrl = "/dashboard") {
+    // Redirects to Google; on success the NextAuth callbacks exchange the
+    // verified profile for a backend session token.
+    await authSignIn("google", { callbackUrl })
   }
 
   async function signOut() {
     if (token) {
-      await logout(token)
+      // The backend ends the session on its side. If it is down, the user must
+      // still be logged out on this computer.
+      await logout(token).catch(() => undefined)
     }
     await authSignOut({ redirect: false })
   }
@@ -99,6 +109,7 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
         token,
         signIn,
         signUp,
+        signInWithGoogle,
         signOut,
       }}
     >

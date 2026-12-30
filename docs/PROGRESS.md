@@ -1,0 +1,45 @@
+# Codebase understanding and audit progress
+
+This tracker records evidence for the documentation and audit started on 6 November 2026. An inventory entry means a module has been located; it does **not** mean every function is documented or verified. Existing uncommitted application and MCP work was already present when this effort started.
+
+## 16 November 2026: code organization completed
+
+**What:** The backend now has feature routers, scanner modules and separate scan lifecycle/history/queue/issue repositories. The frontend now separates saved-scan API calls, types and display mapping, polling, progress and Issues state. See the [code organization guide](architecture/code-organization.md) for the current map and extension rules.
+
+**Why:** The largest files mixed unrelated responsibilities. The refactor keeps the existing framework conventions and behavior while making their owners easier to locate.
+
+**How verified:** All 234 backend tests and 132 frontend tests passed, including three new Issues hook checks. TypeScript and the production build passed. All 16 Chromium E2E tests passed against the production build with mocked backend requests. Real scanner checks against local fixtures exercised JavaScript-rendered content (8 issues), forced raw-HTML fallback with axe and screenshots (22 issues), and a five-page rendered crawl (9 issues). Benchmark hooks recorded work in the extracted modules. The full OpenAPI document matched its pre-refactor snapshot across 27 documented paths. Syntax-tree comparison confirmed 137 moved Python functions/classes were unchanged, allowing only the route decorator receiver to change. Static graphs found no local import cycles across 52 backend modules and 121 frontend runtime source files. All 1,407 local documentation targets resolved; whitespace checks passed. An independent reviewer found no actionable regression.
+
+Environment-file reads were intercepted before file contents were opened during build/E2E, and Vitest environment-file loading was disabled. Verification used synthetic settings. Local test-server access required running the checks with network access. The axe asset checksum check now normalizes Windows CRLF before checking the existing size/hash; the asset is unchanged.
+
+**Remaining limits:** No live PostgreSQL/worker deployment, migration, production OAuth account link, external AI generation or Cloudinary upload was exercised. The earlier audit findings remain open. Earlier validation entries below describe their own dates and do not override these newer results.
+
+## Earlier audit coverage checklist
+
+| Area | Current coverage | Remaining work |
+|---|---|---|
+| Repository structure and module boundaries | Initial [module inventory](module-inventory.md), [file index](file-inventory.md) and architecture map created from repository files and entry points. | Reconcile individual files and exports with the module guides; inspect each owned function and callback. |
+| Frontend routes, auth, dashboard, history, issues, reports and preferences | Main entry points and selected failure paths traced; references cover [public/UI](modules/frontend-public-and-ui.md), [workspace](modules/frontend-workspace-functions.md), [account/preferences UI](modules/frontend-account-preferences-ui.md), [scan/mapping](modules/frontend-scan-functions.md), and [auth/preferences state](modules/frontend-auth-preferences-functions.md). | Complete individual UI component, callback, utility and test reviews; verify workflows in a real browser against live services. |
+| Backend API, scanner, worker, persistence, auth, preferences and repairs | Main routes, queue lifecycle and key services traced; references cover [API](modules/backend-api-functions.md), [scanner and worker](modules/backend-scan-functions.md), [scan persistence](modules/backend-scan-repository-functions.md), [auth](modules/backend-auth-functions.md), [preferences/repairs](modules/backend-preferences-repairs-functions.md), and [shared foundations](modules/backend-foundations-functions.md). | Complete remaining helper, schema, migration and transaction details; characterize concurrency and error handling on PostgreSQL. |
+| MCP | Frontend and backend entry points identified; [integration guide](guides/mcp-integration.md) and [backend bridge reference](modules/mcp-backend-functions.md) are available. | Complete frontend helper review; verify configuration, account linking and client access in a real deployment. |
+| Infrastructure, migrations, tests and documentation | Compose, Dockerfiles, CI, dependency manifests, [migration chain](architecture/database-migrations.md), [frontend tests](engineering/frontend-tests.md) and [backend tests/benchmarks](engineering/backend-tests-and-benchmarks.md) surveyed; [onboarding](getting-started/developer-onboarding.md) and [operations](engineering/testing-and-operations.md) guides added. | Independently verify migration details and configuration references, run applicable checks and test a dedicated live stack. |
+| Security, correctness and maintainability audit | Selected source-based findings and priorities recorded in the [audit report](audits/code-quality-report.md). | Reproduce and characterize findings, review remaining modules, assess dependencies and complete an independent security review. |
+| Safe refactoring | The 16 November responsibility refactor and verification are recorded above and in [refactoring changelog](audits/refactoring-changelog.md). | Behavior-changing fixes from the audit remain separate work; characterize concurrency on PostgreSQL before changing transaction or worker-ownership rules. |
+| Documentation validation | A local check resolved 1,048 relative file/directory targets across 29 documents and matched 15 heading anchors with an approximate GitHub slug algorithm; independent reviewers spot-checked selected diagrams and source claims. | Complete diagram checks, reconcile every owned function with the guides and remove any remaining stale claims. |
+
+## Validation record
+
+- TypeScript: `tsc --noEmit --incremental false` passed on this working tree.
+- Backend `pytest -q tests/test_scan_options_resolver_unit.py tests/test_scan_worker_unit.py tests/test_scan_repository_unit.py`: 31 passed. Two full-suite attempts were interrupted without a result; the verbose attempt collected 234 tests and remained at `test_health_endpoint` until interrupted. The cause has not been established.
+- Backend `pytest -q tests/test_repair_suggestion_repository_unit.py tests/test_repair_suggestion_service_unit.py tests/test_repair_bundle_unit.py`: 14 passed. A broader run including auth and preferences was interrupted after it stopped producing output; no result is claimed for that run.
+- Backend `pytest -q tests/test_auth_unit.py tests/test_preferences_unit.py -k 'not endpoint'`: 20 passed, 3 deselected. The excluded endpoint tests were not verified in that run.
+- A direct `merge_issues` check confirmed that an axe `html-lang-valid` issue is dropped when no custom issue is present. This does not validate a full browser scan.
+- Frontend Vitest, using the normal project config with its environment-file directory redirected to an empty location: 104 passed, 25 failed in two MCP files. Valid-token tests returned 401. A separate local JWKS verification control failed with `fetch failed` / `EACCES` when connecting to its own loopback server, which supports a local networking explanation, but the caught test exception was not exposed and the exact cause is not independently proven. MCP verification remains incomplete.
+- A local link check resolved 1,048 relative file/directory targets across 29 documents with no missing targets or trailing whitespace. A separate approximate GitHub-slug check matched 15 Markdown heading anchors; this does not prove diagram accuracy. Browser tests, build and live integration have not been run during this pass. The Playwright helper unconditionally attempts to read a local environment file, so it was not run under the user's instruction not to read environment files. Do not assume a pass from historical documentation.
+- Environment files were not opened. No live deployment, external account, production database, migration or real scan was exercised for this pass.
+
+## How to continue
+
+The user additionally requested beginner-first teaching: explain unfamiliar terms, use what/why/how, show real examples and failures, and explain each diagram in plain English. The new [learning guide](getting-started/learn-your-project.md) starts this work. Existing references still need a beginner-readability pass and more step-by-step examples; they are not all complete.
+
+Choose one pending module, inspect implementation and callers, document observed functions and workflows, and record unverified paths. For changes with security, data or contract implications, first establish expected behavior with meaningful tests. Update this tracker with the command, result, date and remaining limitations; do not mark a module complete solely because it appears in the inventory.

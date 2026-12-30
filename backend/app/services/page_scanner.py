@@ -1,264 +1,194 @@
+"""Scan orchestration and crawl lifecycle; helpers live in services.scanning."""
+
 from __future__ import annotations
 
-import base64
-from collections import Counter
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from fnmatch import fnmatch
-from html import escape
-from html.parser import HTMLParser
+from http.client import HTTPException
 import logging
-import os
-import re
-from time import sleep
-from typing import Callable
+import socket
+from time import monotonic as _monotonic
+from time import perf_counter, sleep
 from urllib.error import HTTPError, URLError
-from urllib.parse import urldefrag, urljoin, urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import urlparse
+from urllib.request import Request
 from urllib.robotparser import RobotFileParser
 
 from app.schemas.scan import ScanIssue, ScanPageResponse, ScanSummary
-from app.utils.url_utils import validate_public_http_url
+from app.utils.url_utils import open_scan_url, validate_public_http_url
+from app.services.scanning.types import (
+    CrawlQueueControl,
+    CrawlQueueState,
+    PageScanResult,
+    ParsedPageData,
+    ScanCancelled,
+    ScanError,
+    ScanOptions,
+    SourcePosition,
+)
+from app.services.scanning.settings import (
+    DEFAULT_MAX_SCAN_SECONDS,
+    DEFAULT_MAX_SCREENSHOTS,
+    DEFAULT_RENDER_IDLE_TIMEOUT_MS,
+    DEFAULT_RENDER_SETTLE_MS,
+    DEFAULT_WCAG_STANDARD,
+    _ENV_FALSE_VALUES,
+    _get_env_float,
+    _get_env_int,
+    max_scan_seconds,
+    max_screenshots_per_page,
+    page_concurrency,
+    render_idle_timeout_ms,
+    render_settle_ms,
+)
+from app.services.scanning.timing import (
+    PhaseTimer,
+    _active_timer,
+    _count_scanned_page,
+    _measure_phase,
+)
+from app.services.scanning.html_checks import (
+    AccessibilityHTMLParser,
+    PATH_NOISE_TAGS,
+    VAGUE_LINK_TEXT,
+    VOID_ELEMENTS,
+    _assign_issue_page_url,
+    _build_dom_path,
+    _build_image_preview,
+    _build_issues,
+    _build_source_hint,
+    _build_tag_descriptor,
+    _descriptor_tag,
+    _mark_custom_issues,
+    _parse_page_html,
+    _shorten_value,
+)
+from app.services.scanning.browser import (
+    BrowserSession,
+    OpenedPage,
+    _new_browser_context,
+    _open_page,
+    _prepare_html_for_screenshot,
+    _run_playwright_analysis,
+    _scan_rendered_page,
+    _validate_final_url,
+    _wait_for_rendered_content,
+    _wait_for_static_content,
+)
+from app.services.scanning.screenshots import (
+    _attach_issue_screenshots,
+    _build_issue_selector,
+    _capture_screenshot_bytes,
+    _cloudinary_data_url_fallback_enabled,
+    _store_screenshot,
+    _store_screenshots_concurrently,
+    _to_data_url,
+    _upload_screenshot_to_cloudinary,
+)
+from app.services.scanning.crawl_urls import (
+    SKIPPED_CRAWL_EXTENSIONS,
+    _build_next_page_queue,
+    _has_skipped_crawl_extension,
+    _is_allowed_by_robots,
+    _is_same_host,
+    _matches_ignored_pattern,
+    _normalize_discovered_url,
+    _normalize_url,
+)
 
 
 logger = logging.getLogger(__name__)
 
-VAGUE_LINK_TEXT = {"click here", "read more", "here", "more", "link"}
-VOID_ELEMENTS = {
-    "area",
-    "base",
-    "br",
-    "col",
-    "embed",
-    "hr",
-    "img",
-    "input",
-    "link",
-    "meta",
-    "param",
-    "source",
-    "track",
-    "wbr",
-}
-PATH_NOISE_TAGS = {"meta", "link", "script", "style", "br"}
-SKIPPED_CRAWL_EXTENSIONS = {
-    ".7z",
-    ".avi",
-    ".css",
-    ".csv",
-    ".doc",
-    ".docx",
-    ".gif",
-    ".gz",
-    ".ico",
-    ".jpeg",
-    ".jpg",
-    ".js",
-    ".json",
-    ".mov",
-    ".mp3",
-    ".mp4",
-    ".pdf",
-    ".png",
-    ".svg",
-    ".webp",
-    ".xls",
-    ".xlsx",
-    ".zip",
-}
-
-
-class ScanError(Exception):
-    def __init__(self, message: str, status_code: int = 400) -> None:
-        super().__init__(message)
-        self.message = message
-        self.status_code = status_code
-
-
-@dataclass
-class SourcePosition:
-    line: int
-    column: int
-
-
-@dataclass
-class ParsedPageData:
-    html_lang: str | None = None
-    html_position: SourcePosition | None = None
-    html_source_hint: str | None = None
-    title: str = ""
-    images: list[dict[str, str]] = field(default_factory=list)
-    links: list[dict[str, str]] = field(default_factory=list)
-    heading_levels: list[dict[str, str]] = field(default_factory=list)
-    ids: list[dict[str, str]] = field(default_factory=list)
-
-
-@dataclass(frozen=True)
-class ScanOptions:
-    mode: str = "single"
-    page_limit: int = 5
-    crawl_depth: int = 3
-    request_delay_ms: int = 250
-    page_timeout_ms: int = 15000
-    ignored_url_patterns: tuple[str, ...] = ()
-    stay_within_domain: bool = True
-    respect_robots_txt: bool = True
-    skip_previously_scanned_pages: bool = True
-    previously_scanned_urls: frozenset[str] = frozenset()
-    run_browser_analysis_for_multi: bool = False
-
-
-@dataclass(frozen=True)
-class CrawlQueueState:
-    current_page_url: str | None
-    queued_page_urls: list[str]
-    scanned_page_urls: list[str]
-    skipped_page_urls: list[str]
-
-
-@dataclass(frozen=True)
-class CrawlQueueControl:
-    publish: Callable[[CrawlQueueState], None] | None = None
-    refresh: Callable[[], tuple[list[str], set[str]]] | None = None
-
-
-@dataclass
-class PageScanResult:
-    final_url: str
-    page_data: ParsedPageData
-    issues: list[ScanIssue]
-
-
-class AccessibilityHTMLParser(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.data = ParsedPageData()
-        self._in_title = False
-        self._title_parts: list[str] = []
-        self._active_link: dict[str, str] | None = None
-        self._active_heading: dict[str, str] | None = None
-        self._tag_stack: list[str] = []
-        self._child_counts_stack: list[Counter[str]] = [Counter()]
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        attrs_map = {key: value or "" for key, value in attrs}
-        line, column = self.getpos()
-        position = SourcePosition(line=line, column=column + 1)
-        source_hint = _build_source_hint(tag, attrs_map)
-        current_counter = self._child_counts_stack[-1]
-        current_counter[tag] += 1
-        current_descriptor = _build_tag_descriptor(tag, attrs_map, current_counter[tag])
-        dom_path = _build_dom_path(self._tag_stack, current_descriptor)
-
-        if tag == "html":
-            self.data.html_lang = attrs_map.get("lang", "").strip() or None
-            self.data.html_position = position
-            self.data.html_source_hint = source_hint
-
-        if tag == "title":
-            self._in_title = True
-
-        if tag == "img":
-            self.data.images.append(
-                {
-                    **attrs_map,
-                    "__line": str(position.line),
-                    "__column": str(position.column),
-                    "__source_hint": source_hint or "<img>",
-                    "__dom_path": dom_path,
-                }
-            )
-
-        if tag == "a":
-            self._active_link = {
-                "href": attrs_map.get("href", ""),
-                "text": "",
-                "__line": str(position.line),
-                "__column": str(position.column),
-                "__source_hint": source_hint or "<a>",
-                "__dom_path": dom_path,
-            }
-
-        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
-            self._active_heading = {
-                "tag": tag,
-                "level": str(int(tag[1])),
-                "text": "",
-                "line": str(position.line),
-                "column": str(position.column),
-                "source_hint": source_hint or f"<{tag}>",
-                "dom_path": dom_path,
-            }
-
-        element_id = attrs_map.get("id", "").strip()
-        if element_id:
-            self.data.ids.append(
-                {
-                    "value": element_id,
-                    "line": str(position.line),
-                    "column": str(position.column),
-                    "source_hint": source_hint or f"<{tag}>",
-                    "dom_path": dom_path,
-                }
-            )
-
-        if tag not in VOID_ELEMENTS:
-            self._tag_stack.append(current_descriptor)
-            self._child_counts_stack.append(Counter())
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "title":
-            self._in_title = False
-
-        if tag == "a" and self._active_link is not None:
-            self._active_link["text"] = self._active_link["text"].strip()
-            self.data.links.append(self._active_link)
-            self._active_link = None
-
-        if self._active_heading is not None and tag == self._active_heading["tag"]:
-            self._active_heading["text"] = " ".join(self._active_heading["text"].split())
-            self.data.heading_levels.append(self._active_heading)
-            self._active_heading = None
-
-        if tag not in VOID_ELEMENTS and self._tag_stack:
-            self._tag_stack.pop()
-            if len(self._child_counts_stack) > 1:
-                self._child_counts_stack.pop()
-
-    def handle_data(self, data: str) -> None:
-        if self._in_title:
-            self._title_parts.append(data)
-
-        if self._active_link is not None:
-            self._active_link["text"] += data
-
-        if self._active_heading is not None:
-            self._active_heading["text"] += data
-
-    def finalize(self) -> ParsedPageData:
-        self.data.title = "".join(self._title_parts).strip()
-        return self.data
+MAX_PAGE_BYTES = 20 * 1024 * 1024
 
 
 def scan_page(
     url: str,
     options: ScanOptions | None = None,
     queue_control: CrawlQueueControl | None = None,
+    *,
+    browser_session: BrowserSession | None = None,
 ) -> ScanPageResponse:
+    """Scan a single page or crawl multiple pages.
+
+    Pass ``browser_session`` to reuse a caller-owned Playwright browser across
+    scan jobs; that session is left open so the caller controls its lifecycle.
+    When omitted, a session is created and closed for this scan only.
+    """
     validate_public_http_url(url)
     resolved_options = options or ScanOptions(mode="single", page_limit=1, crawl_depth=1)
 
-    if resolved_options.mode == "multi":
-        return _scan_multiple_pages(url, resolved_options, queue_control)
-    return _scan_single_page(url, resolved_options)
+    timer = PhaseTimer()
+    timer_token = _active_timer.set(timer)
+    session = browser_session if browser_session is not None else BrowserSession()
+    owns_session = browser_session is None
+    started_at = perf_counter()
+    try:
+        if resolved_options.mode == "multi":
+            response = _scan_multiple_pages(
+                url,
+                resolved_options,
+                queue_control,
+                browser_session=session,
+            )
+        else:
+            response = _scan_single_page(
+                url,
+                resolved_options,
+                queue_control,
+                browser_session=session,
+            )
+    finally:
+        if owns_session:
+            with _measure_phase("session_teardown"):
+                session.close()
+        _active_timer.reset(timer_token)
+
+    timer.add("total", (perf_counter() - started_at) * 1000)
+    _attach_timings(response, timer)
+    return response
 
 
-def _scan_single_page(url: str, options: ScanOptions) -> ScanPageResponse:
+def _attach_timings(response: ScanPageResponse, timer: PhaseTimer) -> bool:
+    """Attach phase timings when the response schema exposes the optional field.
+
+    The field is owned by another layer and may not exist in every checkout, so
+    this stays defensive instead of assuming the schema version.
+    """
+    model_fields = getattr(type(response), "model_fields", {})
+    if "timings" not in model_fields:
+        return False
+    try:
+        response.timings = timer.snapshot()
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return True
+
+
+def _cancel_requested(queue_control: CrawlQueueControl | None) -> bool:
+    if queue_control is None or queue_control.should_cancel is None:
+        return False
+    return bool(queue_control.should_cancel())
+
+
+def _raise_if_cancelled(queue_control: CrawlQueueControl | None) -> None:
+    if _cancel_requested(queue_control):
+        raise ScanCancelled()
+
+
+def _scan_single_page(
+    url: str,
+    options: ScanOptions,
+    queue_control: CrawlQueueControl | None = None,
+    *,
+    browser_session: BrowserSession | None = None,
+) -> ScanPageResponse:
+    _raise_if_cancelled(queue_control)
     page_result = _scan_one_page(
         url,
         options,
         run_browser_analysis=True,
         capture_screenshots=True,
+        browser_session=browser_session,
     )
     summary = _build_summary(page_result.issues)
 
@@ -275,11 +205,119 @@ def _scan_single_page(url: str, options: ScanOptions) -> ScanPageResponse:
     )
 
 
+class _RequestPacer:
+    """Keep the user's pause between two page requests.
+
+    The time is counted from the previous request, so the scanner can check a
+    page during the pause and does not have to sleep first.
+    """
+
+    def __init__(self, delay_ms: int) -> None:
+        self._delay_seconds = max(delay_ms, 0) / 1000
+        self._last_request_at: float | None = None
+
+    def request_starts(self) -> None:
+        if self._last_request_at is not None:
+            remaining = self._last_request_at + self._delay_seconds - perf_counter()
+            if remaining > 0:
+                sleep(remaining)
+        self.request_sent()
+
+    def request_sent(self) -> None:
+        """Count the next pause from now, when the request has certainly left."""
+        self._last_request_at = perf_counter()
+
+
+class _PagePreloader:
+    """Open the next pages of a crawl while the current page is checked."""
+
+    def __init__(
+        self,
+        options: ScanOptions,
+        browser_session: BrowserSession | None,
+        pacer: _RequestPacer,
+    ) -> None:
+        self._enabled = (
+            options.run_browser_analysis_for_multi and browser_session is not None
+        )
+        self._extra_tabs = page_concurrency() - 1 if self._enabled else 0
+        self._options = options
+        self._session = browser_session
+        self._pacer = pacer
+        self._opened: dict[str, OpenedPage] = {}
+
+    @property
+    def extra_tabs(self) -> int:
+        return self._extra_tabs
+
+    def take(self, url: str) -> OpenedPage | None:
+        """Return the tab for this page, opening it now if that did not happen yet.
+
+        Returns None when there is no browser; the page is then downloaded by
+        the normal single-page code.
+        """
+        if self._enabled and url not in self._opened:
+            self._open(url)
+        opened = self._opened.pop(url, None)
+        if opened is None:
+            self._pacer.request_starts()
+        return opened
+
+    def preload(self, urls: list[str]) -> None:
+        """Open these pages and close early tabs that are no longer next."""
+        for url in [url for url in self._opened if url not in urls]:
+            self._opened.pop(url).close()
+        for url in urls:
+            if url not in self._opened:
+                self._open(url)
+
+    def _open(self, url: str) -> None:
+        try:
+            # Opening a tab can be slow or fast. Pause after it, so that this
+            # difference does not shorten the time between two requests.
+            opened = _open_page(
+                url,
+                self._options,
+                self._session,
+                before_request=self._pacer.request_starts,
+            )
+        except Exception as exc:
+            # The page is handled, with this error, when it is its turn.
+            opened = OpenedPage(url=url, context=None, page=None, error=exc)
+        if opened is not None:
+            self._pacer.request_sent()
+            self._opened[url] = opened
+
+    def close(self) -> None:
+        self.preload([])
+
+
 def _scan_multiple_pages(
     url: str,
     options: ScanOptions,
     queue_control: CrawlQueueControl | None = None,
+    *,
+    browser_session: BrowserSession | None = None,
 ) -> ScanPageResponse:
+    pacer = _RequestPacer(options.request_delay_ms)
+    preloader = _PagePreloader(options, browser_session, pacer)
+    try:
+        return _crawl_pages(
+            url, options, queue_control, browser_session, preloader
+        )
+    finally:
+        preloader.close()
+
+
+def _crawl_pages(
+    url: str,
+    options: ScanOptions,
+    queue_control: CrawlQueueControl | None,
+    browser_session: BrowserSession | None,
+    preloader: _PagePreloader,
+) -> ScanPageResponse:
+    budget_started_at = _monotonic()
+    time_budget_seconds = max_scan_seconds()
     _publish_queue_state(
         queue_control,
         current_page_url=url,
@@ -287,11 +325,15 @@ def _scan_multiple_pages(
         scanned_pages=[],
         skipped_urls=set(),
     )
+    _raise_if_cancelled(queue_control)
+    opened_root = preloader.take(url)
     root_result = _scan_one_page(
         url,
         options,
         run_browser_analysis=options.run_browser_analysis_for_multi,
-        capture_screenshots=False,
+        capture_screenshots=options.run_browser_analysis_for_multi,
+        browser_session=browser_session,
+        **({"opened_page": opened_root} if opened_root is not None else {}),
     )
     scanned_pages = [root_result]
     queued_pages: list[tuple[str, int]] = []
@@ -315,15 +357,26 @@ def _scan_multiple_pages(
         )
         queued_pages.extend(next_queue)
         queued_pages = _apply_queue_control(queued_pages, queue_control)
-        _publish_queue_state(
-            queue_control,
-            current_page_url=None,
-            queued_pages=queued_pages,
-            scanned_pages=scanned_pages,
-            skipped_urls=skipped_urls,
-        )
+    _publish_queue_state(
+        queue_control,
+        current_page_url=None,
+        queued_pages=queued_pages,
+        scanned_pages=scanned_pages,
+        skipped_urls=skipped_urls,
+    )
 
     while queued_pages and len(scanned_pages) < options.page_limit:
+        _raise_if_cancelled(queue_control)
+        if (
+            time_budget_seconds > 0
+            and (_monotonic() - budget_started_at) > time_budget_seconds
+        ):
+            # Keep what is finished. Starting again would hit the same limit.
+            logger.warning(
+                "scan of %s reached the %.0f second limit; finishing with %s page(s)",
+                url, time_budget_seconds, len(scanned_pages),
+            )
+            break
         queued_pages = _apply_queue_control(queued_pages, queue_control)
         if not queued_pages:
             break
@@ -341,19 +394,33 @@ def _scan_multiple_pages(
             skipped_urls=skipped_urls,
         )
 
-        if options.request_delay_ms > 0:
-            sleep(options.request_delay_ms / 1000)
-
         if options.respect_robots_txt and not _is_allowed_by_robots(candidate_url, robots_cache):
             visited_urls.add(normalized_candidate)
             continue
+
+        opened_page = preloader.take(candidate_url)
+        early_page = {"opened_page": opened_page} if opened_page is not None else {}
+
+        preloader.preload(
+            _pages_to_preload(
+                queued_pages,
+                visited_urls | {normalized_candidate},
+                robots_cache,
+                options,
+                limit=min(
+                    preloader.extra_tabs, options.page_limit - len(scanned_pages) - 1
+                ),
+            )
+        )
 
         try:
             page_result = _scan_one_page(
                 candidate_url,
                 options,
                 run_browser_analysis=options.run_browser_analysis_for_multi,
-                capture_screenshots=False,
+                capture_screenshots=options.run_browser_analysis_for_multi,
+                browser_session=browser_session,
+                **early_page,
             )
         except ScanError:
             visited_urls.add(normalized_candidate)
@@ -410,6 +477,26 @@ def _scan_multiple_pages(
     )
 
 
+def _pages_to_preload(
+    queued_pages: list[tuple[str, int]],
+    visited_urls: set[str],
+    robots_cache: dict[str, RobotFileParser | None],
+    options: ScanOptions,
+    *,
+    limit: int,
+) -> list[str]:
+    urls: list[str] = []
+    for url, _depth in queued_pages:
+        if len(urls) >= limit:
+            break
+        if _normalize_url(url) in visited_urls or url in urls:
+            continue
+        if options.respect_robots_txt and not _is_allowed_by_robots(url, robots_cache):
+            continue
+        urls.append(url)
+    return urls
+
+
 def _publish_queue_state(
     queue_control: CrawlQueueControl | None,
     *,
@@ -426,6 +513,7 @@ def _publish_queue_state(
             queued_page_urls=[url for url, _depth in queued_pages],
             scanned_page_urls=[page.final_url for page in scanned_pages],
             skipped_page_urls=sorted(skipped_urls),
+            issues=tuple(issue for page in scanned_pages for issue in page.issues),
         )
     )
 
@@ -461,33 +549,57 @@ def _scan_one_page(
     *,
     run_browser_analysis: bool,
     capture_screenshots: bool,
+    browser_session: BrowserSession | None = None,
+    opened_page: OpenedPage | None = None,
 ) -> PageScanResult:
     if run_browser_analysis:
+        early_page = {"opened_page": opened_page} if opened_page is not None else {}
         rendered_result = _scan_rendered_page(
             url,
             options,
             capture_screenshots=capture_screenshots,
+            browser_session=browser_session,
+            **early_page,
         )
         if rendered_result is not None:
+            _count_scanned_page()
             return rendered_result
 
     try:
-        html, final_url = _fetch_page_html(url, timeout_seconds=_timeout_seconds(options.page_timeout_ms))
+        with _measure_phase("fetch_html"):
+            html, final_url = _fetch_page_html(
+                url, timeout_seconds=_timeout_seconds(options.page_timeout_ms)
+            )
     except HTTPError as exc:
         raise ScanError(
             message=f"Failed to fetch URL. HTTP {exc.code}",
             status_code=exc.code,
         ) from exc
     except URLError as exc:
+        if isinstance(exc.reason, TimeoutError):
+            raise ScanError(
+                "Request timed out while fetching URL", status_code=504
+            ) from exc
         raise ScanError(
             message=f"Failed to fetch URL: {exc.reason}",
             status_code=502,
+            # A server name that does not exist will not exist a second later.
+            # EAI_AGAIN means that the DNS server itself had a short problem.
+            retryable=not isinstance(exc.reason, socket.gaierror)
+            or exc.reason.errno == socket.EAI_AGAIN,
         ) from exc
     except TimeoutError as exc:
         raise ScanError("Request timed out while fetching URL", status_code=504) from exc
+    except (OSError, HTTPException) as exc:
+        raise ScanError("The website closed the connection.", status_code=502) from exc
+    except ValueError as exc:
+        raise ScanError(f"Scan target is not allowed: {exc}") from exc
 
-    page_data = _parse_page_html(html)
-    custom_issues = _build_issues(page_data)
+    _validate_final_url(final_url)
+    with _measure_phase("parse"):
+        page_data = _parse_page_html(html)
+    with _measure_phase("custom_checks"):
+        custom_issues = _build_issues(page_data)
     if run_browser_analysis:
         issues = _run_playwright_analysis(
             final_url,
@@ -495,88 +607,15 @@ def _scan_one_page(
             custom_issues,
             page_timeout_ms=options.page_timeout_ms,
             capture_screenshots=capture_screenshots,
+            browser_session=browser_session,
+            wcag_standard=options.wcag_standard,
+            include_best_practices=options.include_best_practices,
         )
     else:
         issues = custom_issues
     _assign_issue_page_url(issues, final_url)
+    _count_scanned_page()
     return PageScanResult(final_url=final_url, page_data=page_data, issues=issues)
-
-
-def _scan_rendered_page(
-    url: str,
-    options: ScanOptions,
-    *,
-    capture_screenshots: bool,
-) -> PageScanResult | None:
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        return None
-
-    try:
-        from app.services.axe_scanner import merge_issues, run_axe_core
-    except ImportError:
-        merge_issues = None
-        run_axe_core = None
-
-    try:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(
-                headless=True,
-                args=[
-                    "--disable-blink-features=AutomationControlled",
-                    "--disable-dev-shm-usage",
-                ],
-            )
-            context = None
-            try:
-                context = _new_browser_context(browser)
-                page = context.new_page()
-                page.set_default_timeout(options.page_timeout_ms)
-                response = page.goto(
-                    url,
-                    wait_until="domcontentloaded",
-                    timeout=options.page_timeout_ms,
-                )
-                if response and response.status >= 400:
-                    raise ScanError(
-                        message=f"Failed to fetch URL. HTTP {response.status}",
-                        status_code=response.status,
-                    )
-
-                _wait_for_rendered_content(page, options.page_timeout_ms)
-                html = page.content()
-                final_url = page.url
-                page_data = _parse_page_html(html)
-                custom_issues = _build_issues(page_data)
-
-                if run_axe_core is not None and merge_issues is not None:
-                    try:
-                        axe_issues = run_axe_core(page)
-                        issues = merge_issues(custom_issues, axe_issues)
-                    except Exception:
-                        issues = _mark_custom_issues(custom_issues)
-                else:
-                    issues = _mark_custom_issues(custom_issues)
-
-                if capture_screenshots:
-                    for issue in issues:
-                        issue.screenshot_data_url = _capture_issue_screenshot(page, issue)
-
-                _assign_issue_page_url(issues, final_url)
-                return PageScanResult(
-                    final_url=final_url,
-                    page_data=page_data,
-                    issues=issues,
-                )
-            finally:
-                if context is not None:
-                    context.close()
-                browser.close()
-    except ScanError:
-        raise
-    except Exception:
-        return None
 
 
 def _fetch_page_html(url: str, timeout_seconds: float) -> tuple[str, str]:
@@ -588,407 +627,17 @@ def _fetch_page_html(url: str, timeout_seconds: float) -> tuple[str, str]:
             )
         },
     )
-    with urlopen(request, timeout=timeout_seconds) as response:
-        payload = response.read()
+    with open_scan_url(request, timeout=timeout_seconds) as response:
+        payload = response.read(MAX_PAGE_BYTES)
         content_type = response.headers.get("Content-Type", "")
         charset = "utf-8"
         if "charset=" in content_type:
             charset = content_type.split("charset=", maxsplit=1)[-1].split(";")[0].strip()
-        html = payload.decode(charset or "utf-8", errors="replace")
-        return html, response.geturl()
-
-
-def _parse_page_html(html: str) -> ParsedPageData:
-    parser = AccessibilityHTMLParser()
-    parser.feed(html)
-    return parser.finalize()
-
-
-def _build_issues(page: ParsedPageData) -> list[ScanIssue]:
-    issues: list[ScanIssue] = []
-
-    if not page.title:
-        issues.append(
-            ScanIssue(
-                rule_id="document-title",
-                severity="high",
-                element="<title>",
-                message="Document title is missing or empty.",
-                recommendation="Add a clear and descriptive <title> for the page.",
-                source_hint="<title> is missing from the fetched HTML.",
-            )
-        )
-
-    if not page.html_lang:
-        issues.append(
-            ScanIssue(
-                rule_id="html-lang",
-                severity="high",
-                element="<html>",
-                message="The <html> element is missing a lang attribute.",
-                recommendation="Set the primary language, for example <html lang='en'>.",
-                line=page.html_position.line if page.html_position else None,
-                column=page.html_position.column if page.html_position else None,
-                source_hint=page.html_source_hint,
-                dom_path="html",
-            )
-        )
-
-    for index, image_attrs in enumerate(page.images, start=1):
-        if "alt" not in image_attrs:
-            issues.append(
-                ScanIssue(
-                    rule_id="image-alt",
-                    severity="medium",
-                    element=f"<img> #{index}",
-                    message="Image is missing an alt attribute.",
-                    recommendation=(
-                        "Add meaningful alt text, or use alt='' for decorative images."
-                    ),
-                    line=int(image_attrs["__line"]),
-                    column=int(image_attrs["__column"]),
-                    source_hint=image_attrs["__source_hint"],
-                    dom_path=image_attrs["__dom_path"],
-                    text_preview=_build_image_preview(image_attrs),
-                )
-            )
-
-    for link in page.links:
-        text = " ".join(link.get("text", "").lower().split())
-        if text and text in VAGUE_LINK_TEXT:
-            issues.append(
-                ScanIssue(
-                    rule_id="link-name",
-                    severity="low",
-                    element=f"<a href='{link.get('href', '')}'>",
-                    message=f"Link text '{text}' is too vague.",
-                    recommendation=(
-                        "Use descriptive link text that communicates destination or action."
-                    ),
-                    line=int(link["__line"]),
-                    column=int(link["__column"]),
-                    source_hint=link["__source_hint"],
-                    dom_path=link["__dom_path"],
-                    text_preview=link.get("text", "").strip() or None,
-                )
-            )
-
-    id_counts = Counter(item["value"] for item in page.ids)
-    duplicate_ids = {value: count for value, count in id_counts.items() if count > 1}
-    for duplicate_id, count in duplicate_ids.items():
-        occurrences = [item for item in page.ids if item["value"] == duplicate_id]
-        first_occurrence = occurrences[0]
-        lines = ", ".join(item["line"] for item in occurrences)
-        issues.append(
-            ScanIssue(
-                rule_id="duplicate-id",
-                severity="medium",
-                element=f"id='{duplicate_id}'",
-                message=f"Duplicate id found {count} times.",
-                recommendation="Use unique id values for each element on the page.",
-                line=int(first_occurrence["line"]),
-                column=int(first_occurrence["column"]),
-                source_hint=f"Found at lines {lines}. First occurrence: {first_occurrence['source_hint']}",
-                dom_path=first_occurrence["dom_path"],
-                text_preview=f"Search for {duplicate_id}",
-            )
-        )
-
-    previous_level: int | None = None
-    for heading in page.heading_levels:
-        level = int(heading["level"])
-        if previous_level is not None and level > previous_level + 1:
-            issues.append(
-                ScanIssue(
-                    rule_id="heading-order",
-                    severity="medium",
-                    element=f"<h{level}>",
-                    message="Heading levels skip hierarchy.",
-                    recommendation="Use headings in order without skipping levels.",
-                    line=int(heading["line"]),
-                    column=int(heading["column"]),
-                    source_hint=heading["source_hint"],
-                    dom_path=heading["dom_path"],
-                    text_preview=heading["text"] or None,
-                )
-            )
-        previous_level = level
-
-    return issues
-
-
-def _run_playwright_analysis(
-    url: str,
-    html: str,
-    custom_issues: list[ScanIssue],
-    *,
-    page_timeout_ms: int,
-    capture_screenshots: bool,
-) -> list[ScanIssue]:
-    """Run axe-core analysis and capture screenshots in a single Playwright session."""
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        for issue in custom_issues:
-            issue.source = "custom"
-        return custom_issues
-
-    try:
-        from app.services.axe_scanner import merge_issues, run_axe_core
-    except ImportError:
-        for issue in custom_issues:
-            issue.source = "custom"
-        return custom_issues
-
-    try:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(
-                headless=True,
-                args=[
-                    "--disable-blink-features=AutomationControlled",
-                    "--disable-dev-shm-usage",
-                ],
-            )
-            context = _new_browser_context(browser)
-            page = context.new_page()
-            page.set_default_timeout(page_timeout_ms)
-            page.set_content(
-                _prepare_html_for_screenshot(html, url),
-                wait_until="domcontentloaded",
-            )
-            page.wait_for_timeout(1200)
-
-            # Run axe-core analysis and merge with custom issues
-            try:
-                axe_issues = run_axe_core(page)
-                all_issues = merge_issues(custom_issues, axe_issues)
-            except Exception:
-                all_issues = custom_issues
-                for issue in all_issues:
-                    issue.source = issue.source or "custom"
-
-            if capture_screenshots:
-                for issue in all_issues:
-                    issue.screenshot_data_url = _capture_issue_screenshot(page, issue)
-
-            context.close()
-            browser.close()
-            return all_issues
-    except Exception:
-        return _mark_custom_issues(custom_issues)
-
-
-def _new_browser_context(browser):
-    return browser.new_context(
-        viewport={"width": 1440, "height": 960},
-        locale="en-US",
-        color_scheme="light",
-        user_agent=(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/133.0.0.0 Safari/537.36"
-        ),
-    )
-
-
-def _wait_for_rendered_content(page, page_timeout_ms: int) -> None:
-    try:
-        page.wait_for_load_state(
-            "networkidle",
-            timeout=min(max(page_timeout_ms // 3, 1000), 5000),
-        )
-    except Exception:
-        pass
-    page.wait_for_timeout(min(max(page_timeout_ms // 20, 500), 1500))
-
-
-def _mark_custom_issues(custom_issues: list[ScanIssue]) -> list[ScanIssue]:
-    for issue in custom_issues:
-        issue.source = issue.source or "custom"
-    return custom_issues
-
-
-def _capture_issue_screenshot(page, issue: ScanIssue) -> str | None:
-    selector = _build_issue_selector(issue)
-
-    if selector:
         try:
-            locator = page.locator(selector).first
-            if locator.count() > 0:
-                locator.scroll_into_view_if_needed(timeout=5000)
-                box = locator.bounding_box()
-                if box:
-                    image_bytes = page.screenshot(
-                        type="jpeg",
-                        quality=65,
-                        clip=_build_context_clip(page, box),
-                    )
-                    return _store_screenshot(image_bytes, "image/jpeg")
-        except Exception:
-            pass
-
-    try:
-        viewport = page.viewport_size or {"width": 1280, "height": 720}
-        image_bytes = page.screenshot(
-            type="jpeg",
-            quality=65,
-            clip={
-                "x": 0,
-                "y": 0,
-                "width": float(min(viewport["width"], 1280)),
-                "height": float(min(viewport["height"], 720)),
-            },
-        )
-        return _store_screenshot(image_bytes, "image/jpeg")
-    except Exception:
-        return None
-
-
-def _build_issue_selector(issue: ScanIssue) -> str | None:
-    if issue.dom_path == "html":
-        return "html"
-
-    if issue.dom_path:
-        return issue.dom_path
-
-    if issue.element.startswith("id='") and issue.element.endswith("'"):
-        return f"[{issue.element}]"
-
-    return None
-
-
-def _build_context_clip(page, box: dict[str, float]) -> dict[str, float]:
-    viewport = page.viewport_size or {"width": 1280, "height": 720}
-
-    padding_x = 140.0
-    padding_y = 120.0
-    min_width = 760.0
-    min_height = 420.0
-
-    clip_x = max(box["x"] - padding_x, 0.0)
-    clip_y = max(box["y"] - padding_y, 0.0)
-    clip_width = max(box["width"] + (padding_x * 2), min_width)
-    clip_height = max(box["height"] + (padding_y * 2), min_height)
-
-    max_width = float(viewport["width"])
-    max_height = float(viewport["height"])
-
-    if clip_x + clip_width > max_width:
-        clip_x = max(max_width - clip_width, 0.0)
-    if clip_y + clip_height > max_height:
-        clip_y = max(max_height - clip_height, 0.0)
-
-    clip_width = min(clip_width, max_width)
-    clip_height = min(clip_height, max_height)
-
-    return {
-        "x": float(clip_x),
-        "y": float(clip_y),
-        "width": float(clip_width),
-        "height": float(clip_height),
-    }
-
-
-def _to_data_url(image_bytes: bytes, mime_type: str) -> str:
-    return f"data:{mime_type};base64," + base64.b64encode(image_bytes).decode("ascii")
-
-
-def _store_screenshot(image_bytes: bytes, mime_type: str) -> str | None:
-    if os.getenv("CLOUDINARY_URL", "").strip():
-        uploaded_url = _upload_screenshot_to_cloudinary(image_bytes, mime_type)
-        if uploaded_url:
-            return uploaded_url
-        if _cloudinary_data_url_fallback_enabled():
-            logger.warning("Cloudinary screenshot upload failed; using inline data URL fallback.")
-            return _to_data_url(image_bytes, mime_type)
-        logger.warning(
-            "Cloudinary screenshot upload failed and inline fallback is disabled; "
-            "screenshot will be omitted."
-        )
-        return None
-    return _to_data_url(image_bytes, mime_type)
-
-
-def _cloudinary_data_url_fallback_enabled() -> bool:
-    return os.getenv("CLOUDINARY_SCREENSHOT_FALLBACK", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "data_url",
-    }
-
-
-def _upload_screenshot_to_cloudinary(image_bytes: bytes, mime_type: str) -> str | None:
-    try:
-        import cloudinary.uploader
-
-        folder = os.getenv("CLOUDINARY_SCREENSHOT_FOLDER", "accessaudit/issue-screenshots").strip()
-        upload_result = cloudinary.uploader.upload(
-            _to_data_url(image_bytes, mime_type),
-            folder=folder or "accessaudit/issue-screenshots",
-            resource_type="image",
-            overwrite=False,
-            unique_filename=True,
-        )
-    except Exception as exc:
-        logger.warning("Cloudinary screenshot upload failed: %s", exc)
-        return None
-
-    secure_url = upload_result.get("secure_url")
-    if isinstance(secure_url, str) and secure_url:
-        return secure_url
-
-    url = upload_result.get("url")
-    if isinstance(url, str) and url:
-        return url
-
-    logger.warning("Cloudinary screenshot upload response did not include a URL.")
-    return None
-
-
-def _prepare_html_for_screenshot(html: str, base_url: str) -> str:
-    sanitized_html = re.sub(
-        r"<script\b[^>]*>.*?</script>",
-        "",
-        html,
-        flags=re.IGNORECASE | re.DOTALL,
-    )
-
-    base_tag = f'<base href="{escape(base_url, quote=True)}">'
-    helper_style = (
-        "<style>"
-        "html,body{background:#fff !important;}"
-        "body{margin:0 auto;max-width:1440px;}"
-        "iframe{display:none !important;}"
-        "</style>"
-    )
-
-    if re.search(r"<head\b[^>]*>", sanitized_html, flags=re.IGNORECASE):
-        return re.sub(
-            r"(<head\b[^>]*>)",
-            r"\1" + base_tag + helper_style,
-            sanitized_html,
-            count=1,
-            flags=re.IGNORECASE,
-        )
-
-    if re.search(r"<html\b[^>]*>", sanitized_html, flags=re.IGNORECASE):
-        return re.sub(
-            r"(<html\b[^>]*>)",
-            r"\1<head>" + base_tag + helper_style + "</head>",
-            sanitized_html,
-            count=1,
-            flags=re.IGNORECASE,
-        )
-
-    return (
-        "<!DOCTYPE html><html><head>"
-        + base_tag
-        + helper_style
-        + "</head><body>"
-        + sanitized_html
-        + "</body></html>"
-    )
+            html = payload.decode(charset or "utf-8", errors="replace")
+        except LookupError:  # The website named a text encoding that does not exist.
+            html = payload.decode("utf-8", errors="replace")
+        return html, response.geturl()
 
 
 def _build_summary(issues: list[ScanIssue]) -> ScanSummary:
@@ -1006,211 +655,3 @@ def _build_summary(issues: list[ScanIssue]) -> ScanSummary:
 
 def _timeout_seconds(page_timeout_ms: int) -> float:
     return max(page_timeout_ms / 1000, 1.0)
-
-
-def _assign_issue_page_url(issues: list[ScanIssue], page_url: str) -> None:
-    for issue in issues:
-        issue.page_url = page_url
-        issue.source = issue.source or "custom"
-
-
-def _build_next_page_queue(
-    *,
-    page_data: ParsedPageData,
-    base_url: str,
-    next_depth: int,
-    root_host: str | None,
-    visited_urls: set[str],
-    skipped_urls: set[str],
-    options: ScanOptions,
-) -> tuple[list[tuple[str, int]], int]:
-    queued: list[tuple[str, int]] = []
-    skipped_before = len(skipped_urls)
-
-    for link in page_data.links:
-        normalized = _normalize_discovered_url(base_url, link.get("href", ""))
-        if not normalized:
-            continue
-        if normalized in visited_urls:
-            continue
-        if _matches_ignored_pattern(normalized, options.ignored_url_patterns):
-            continue
-        if options.stay_within_domain and root_host and not _is_same_host(normalized, root_host):
-            continue
-        if (
-            options.skip_previously_scanned_pages
-            and root_host
-            and _is_same_host(normalized, root_host)
-            and normalized in options.previously_scanned_urls
-        ):
-            skipped_urls.add(normalized)
-            continue
-        queued.append((normalized, next_depth))
-
-    return queued, len(skipped_urls) - skipped_before
-
-
-def _normalize_discovered_url(base_url: str, href: str) -> str | None:
-    trimmed_href = href.strip()
-    if not trimmed_href:
-        return None
-    if trimmed_href.startswith(("mailto:", "tel:", "javascript:")):
-        return None
-
-    absolute_url = urljoin(base_url, trimmed_href)
-    absolute_url, _ = urldefrag(absolute_url)
-    if not absolute_url.startswith(("http://", "https://")):
-        return None
-
-    if _has_skipped_crawl_extension(absolute_url):
-        return None
-
-    try:
-        validate_public_http_url(absolute_url)
-    except ValueError:
-        return None
-
-    return _normalize_url(absolute_url)
-
-
-def _normalize_url(url: str) -> str:
-    normalized, _ = urldefrag(url.strip())
-    parsed = urlparse(normalized)
-    path = parsed.path.rstrip("/")
-    if not path:
-        path = "/"
-    rebuilt = parsed._replace(
-        scheme=parsed.scheme.lower(),
-        netloc=parsed.netloc.lower(),
-        path=path,
-        fragment="",
-    )
-    normalized_url = rebuilt.geturl()
-    return normalized_url.rstrip("/") or normalized_url
-
-
-def _matches_ignored_pattern(url: str, patterns: tuple[str, ...]) -> bool:
-    parsed = urlparse(url)
-    candidates = [url, parsed.path or "/"]
-
-    for raw_pattern in patterns:
-        pattern = raw_pattern.strip()
-        if not pattern:
-            continue
-
-        if any(token in pattern for token in "*?[]"):
-            if any(fnmatch(candidate, pattern) for candidate in candidates):
-                return True
-            continue
-
-        if any(pattern in candidate for candidate in candidates):
-            return True
-
-    return False
-
-
-def _is_same_host(url: str, host: str) -> bool:
-    return (urlparse(url).hostname or "").lower() == host.lower()
-
-
-def _has_skipped_crawl_extension(url: str) -> bool:
-    path = urlparse(url).path.lower()
-    return any(path.endswith(extension) for extension in SKIPPED_CRAWL_EXTENSIONS)
-
-
-def _is_allowed_by_robots(
-    url: str, robots_cache: dict[str, RobotFileParser | None]
-) -> bool:
-    parsed = urlparse(url)
-    origin = f"{parsed.scheme}://{parsed.netloc}"
-
-    if origin not in robots_cache:
-        robots_url = f"{origin}/robots.txt"
-        parser = RobotFileParser()
-        parser.set_url(robots_url)
-        try:
-            with urlopen(robots_url, timeout=3) as response:
-                lines = response.read().decode("utf-8", errors="replace").splitlines()
-            parser.parse(lines)
-            robots_cache[origin] = parser
-        except Exception:
-            robots_cache[origin] = None
-
-    parser = robots_cache[origin]
-    return True if parser is None else parser.can_fetch("*", url)
-
-
-def _build_tag_descriptor(tag: str, attrs_map: dict[str, str], occurrence: int) -> str:
-    element_id = attrs_map.get("id", "").strip()
-    if element_id:
-        return f"{tag}#{element_id}"
-
-    class_names = [name for name in attrs_map.get("class", "").split() if name]
-    if class_names:
-        descriptor = f"{tag}." + ".".join(class_names[:2])
-    else:
-        descriptor = tag
-
-    return f"{descriptor}:nth-of-type({occurrence})"
-
-
-def _build_source_hint(tag: str, attrs_map: dict[str, str]) -> str:
-    parts = [tag]
-
-    for key in ("id", "class", "href", "src", "aria-label", "role"):
-        value = attrs_map.get(key, "").strip()
-        if not value:
-            continue
-        compact_value = value
-        if key == "class":
-            compact_value = " ".join(value.split()[:2])
-        if key in {"href", "src"}:
-            compact_value = _shorten_value(value, 80)
-        else:
-            compact_value = _shorten_value(compact_value, 40)
-        parts.append(f"{key}='{compact_value}'")
-
-    return "<" + " ".join(parts) + ">"
-
-
-def _build_dom_path(stack: list[str], current_descriptor: str) -> str:
-    parts = [
-        part
-        for part in [*stack, current_descriptor]
-        if _descriptor_tag(part) not in PATH_NOISE_TAGS
-    ]
-
-    body_index = next(
-        (index for index, part in enumerate(parts) if _descriptor_tag(part) == "body"),
-        None,
-    )
-    if body_index is not None:
-        parts = parts[body_index:]
-
-    if len(parts) > 8:
-        parts = parts[-8:]
-
-    return " > ".join(parts)
-
-
-def _descriptor_tag(descriptor: str) -> str:
-    return descriptor.split(".", 1)[0].split("#", 1)[0].split(":", 1)[0]
-
-
-def _shorten_value(value: str, max_length: int) -> str:
-    clean_value = " ".join(value.split())
-    if len(clean_value) <= max_length:
-        return clean_value
-    return clean_value[: max_length - 3] + "..."
-
-
-def _build_image_preview(image_attrs: dict[str, str]) -> str | None:
-    aria_label = image_attrs.get("aria-label", "").strip()
-    if aria_label:
-        return aria_label
-
-    src = image_attrs.get("src", "").strip()
-    if not src:
-        return None
-
-    return src.rstrip("/").split("/")[-1] or src

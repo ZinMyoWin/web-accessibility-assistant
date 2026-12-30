@@ -23,16 +23,18 @@ export const severityBarClass: Record<IssueSeverity, string> = {
 }
 
 export const severityValueClass: Record<IssueSeverity, string> = {
-  high: "text-[var(--high)]",
-  medium: "text-[var(--medium)]",
-  low: "text-[var(--low)]",
+  high: "text-[var(--high-text)]",
+  medium: "text-[var(--medium-text)]",
+  low: "text-[var(--low-text)]",
 }
 
 export const progressStateClass: Record<ProgressState, string> = {
   idle: "text-muted-foreground",
   active: "text-primary",
+  waiting: "text-muted-foreground font-medium",
   done: "text-accent-foreground font-medium",
   error: "text-destructive",
+  cancelled: "text-muted-foreground font-medium",
 }
 
 export const severityFilters = ["all", "high", "medium", "low"] as const

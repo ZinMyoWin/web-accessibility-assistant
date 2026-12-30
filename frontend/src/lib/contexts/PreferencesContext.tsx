@@ -1,6 +1,6 @@
 "use client"
 
-import React, { createContext, useContext, useEffect, useState } from "react"
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react"
 import { API_BASE_URL, authHeaders } from "@/lib/api"
 import { useAuth } from "@/lib/contexts/AuthContext"
 
@@ -29,6 +29,9 @@ export interface AppPreferences {
   notify_on_scan_complete: boolean
   notify_on_scan_failed: boolean
   notify_on_high_severity: boolean
+  notify_score_threshold_enabled: boolean
+  notify_score_threshold: number
+  notify_severities: string[]
   weekly_summary: boolean
 
   theme: string
@@ -57,7 +60,7 @@ const defaultPreferences: AppPreferences = {
   respect_robots_txt: true,
   skip_previously_scanned_pages: true,
 
-  wcag_standard: "wcag2aa",
+  wcag_standard: "wcag21aa",
   include_best_practices: true,
   fail_on_experimental: false,
 
@@ -66,6 +69,9 @@ const defaultPreferences: AppPreferences = {
   notify_on_scan_complete: true,
   notify_on_scan_failed: true,
   notify_on_high_severity: false,
+  notify_score_threshold_enabled: false,
+  notify_score_threshold: 70,
+  notify_severities: ["high"],
   weekly_summary: false,
 
   theme: "light",
@@ -78,6 +84,7 @@ interface PreferencesContextValue {
   preferences: AppPreferences
   isLoading: boolean
   error: string | null
+  reloadPreferences: () => void
   updatePreferences: (newPrefs: Partial<AppPreferences>) => Promise<void>
   clearScanHistory: () => Promise<void>
   resetPreferences: () => Promise<void>
@@ -90,6 +97,8 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
   const [preferences, setPreferences] = useState<AppPreferences>(defaultPreferences)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [reloadCount, setReloadCount] = useState(0)
+  const reloadPreferences = useCallback(() => setReloadCount((count) => count + 1), [])
 
   useEffect(() => {
     async function fetchPreferences() {
@@ -121,7 +130,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       }
     }
     void fetchPreferences()
-  }, [status, token])
+  }, [status, token, reloadCount])
 
   async function updatePreferences(newPrefs: Partial<AppPreferences>) {
     if (!token) {
@@ -196,6 +205,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
         preferences,
         isLoading,
         error,
+        reloadPreferences,
         updatePreferences,
         clearScanHistory,
         resetPreferences,

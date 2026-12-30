@@ -13,13 +13,16 @@ import app.models.scan  # noqa: F401
 import app.models.preferences  # noqa: F401
 import app.models.auth  # noqa: F401
 import app.models.repair_suggestion  # noqa: F401
+import app.models.mcp  # noqa: F401
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-config.set_main_option("sqlalchemy.url", get_database_url())
+# Alembic reads "%" as the start of a variable, and an encoded password often
+# contains it ("p%40ss" for "p@ss"). "%%" means a normal "%".
+config.set_main_option("sqlalchemy.url", get_database_url().replace("%", "%%"))
 target_metadata = Base.metadata
 
 

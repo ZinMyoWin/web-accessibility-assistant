@@ -1,6 +1,5 @@
 "use client"
 
-import { useState } from "react"
 import { Switch } from "@/components/ui/switch"
 import { SectionCard, FieldRow } from "@/components/preferences/SectionCard"
 import { cn } from "@/lib/utils"
@@ -14,26 +13,16 @@ interface AppearanceSectionProps {
 const themes = [
   { value: "light", label: "Light", previewClass: "bg-[#F5F5F3]", sidebarClass: "bg-[#EEECEA]", barClass: "bg-[#EEECEA]" },
   { value: "dark", label: "Dark", previewClass: "bg-[#1A1A18]", sidebarClass: "bg-[#2A2A28]", barClass: "bg-[#2A2A28]" },
-  { value: "system", label: "System", previewClass: "bg-gradient-to-r from-[#F5F5F3] via-[#F5F5F3] to-[#1A1A18]", sidebarClass: "bg-gradient-to-r from-[#EEECEA] to-[#2A2A28]", barClass: "bg-gradient-to-r from-[#EEECEA] to-[#2A2A28]" },
+  { value: "system", label: "System", previewClass: "bg-[#E7EBF4]", sidebarClass: "bg-[#8791A4]", barClass: "bg-[#8791A4]" },
 ]
 
 const densities = ["Compact", "Default", "Comfortable"]
 
+// The other themes and densities have no styles yet, so they cannot be chosen.
+const ACTIVE_THEME = "light"
+const ACTIVE_DENSITY = "Comfortable"
+
 export function AppearanceSection({ draft, updateDraft }: AppearanceSectionProps) {
-  // Map "density" schema to UI densities (comfortable/compact)
-  // Schema defines "comfortable" vs "compact"
-  const densityMap: Record<string, string> = {
-    comfortable: "Comfortable",
-    default: "Default",
-    compact: "Compact"
-  }
-  
-  const currentDensityLabel = densityMap[draft.density?.toLowerCase()] || "Default"
-
-  // Local states for UI options not in schema
-  const [showReferences, setShowReferences] = useState(true)
-  const [animateProgress, setAnimateProgress] = useState(true)
-
   return (
     <SectionCard
       id="sec-appear"
@@ -47,17 +36,18 @@ export function AppearanceSection({ draft, updateDraft }: AppearanceSectionProps
       }
     >
       {/* Theme cards */}
-      <FieldRow label="Theme">
-        <div className="flex gap-3">
+      <FieldRow label="Theme" hint="Dark and System are coming soon.">
+        <div className="flex flex-col gap-3 sm:flex-row">
           {themes.map((t) => (
             <button
               key={t.value}
-              onClick={() => updateDraft({ theme: t.value })}
+              disabled={t.value !== ACTIVE_THEME}
+              aria-pressed={t.value === ACTIVE_THEME}
               className={cn(
-                "flex flex-1 flex-col overflow-hidden rounded-md border-[0.5px] transition-all",
-                draft.theme === t.value
-                  ? "border-primary shadow-[0_0_0_2px_rgba(29,158,117,0.1)]"
-                  : "border-input hover:border-primary/50"
+                "flex flex-1 flex-col overflow-hidden rounded-[10px] border transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                t.value === ACTIVE_THEME
+                  ? "border-primary ring-2 ring-primary/10"
+                  : "cursor-not-allowed border-input opacity-60"
               )}
             >
               {/* Preview block */}
@@ -71,14 +61,14 @@ export function AppearanceSection({ draft, updateDraft }: AppearanceSectionProps
               </div>
               {/* Label */}
               <div className="flex items-center px-3 py-2.5">
-                <span className={cn("text-xs font-medium", draft.theme === t.value ? "text-accent-foreground" : "text-foreground")}>
+                <span className={cn("text-sm font-medium", t.value === ACTIVE_THEME ? "text-accent-foreground" : "text-foreground")}>
                   {t.label}
                 </span>
                 <div className={cn(
-                  "ml-auto flex size-3.5 items-center justify-center rounded-full border-[0.5px]",
-                  draft.theme === t.value ? "border-primary bg-primary" : "border-input bg-muted"
+                  "ml-auto flex size-3.5 items-center justify-center rounded-full border",
+                  t.value === ACTIVE_THEME ? "border-primary bg-primary" : "border-input bg-muted"
                 )}>
-                  {draft.theme === t.value && <div className="size-1.5 rounded-full bg-white" />}
+                  {t.value === ACTIVE_THEME && <div className="size-1.5 rounded-full bg-white" />}
                 </div>
               </div>
             </button>
@@ -87,17 +77,18 @@ export function AppearanceSection({ draft, updateDraft }: AppearanceSectionProps
       </FieldRow>
 
       {/* Density */}
-      <FieldRow label="Interface density">
-        <div className="flex gap-2">
+      <FieldRow label="Interface density" hint="More densities are coming soon.">
+        <div className="flex flex-wrap gap-2">
           {densities.map((d) => (
             <button
               key={d}
-              onClick={() => updateDraft({ density: d.toLowerCase() })}
+              disabled={d !== ACTIVE_DENSITY}
+              aria-pressed={d === ACTIVE_DENSITY}
               className={cn(
-                "flex-1 rounded-md border-[0.5px] px-3 py-2 text-center text-xs font-medium transition-all",
-                currentDensityLabel === d
-                  ? "border-primary bg-card text-accent-foreground"
-                  : "border-input bg-muted text-muted-foreground hover:border-primary/50"
+                "flex-1 rounded-[10px] border px-3 py-2 text-center text-sm font-medium transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                d === ACTIVE_DENSITY
+                  ? "border-primary bg-secondary text-primary"
+                  : "cursor-not-allowed border-input bg-muted text-muted-foreground opacity-60"
               )}
             >
               {d}
@@ -106,17 +97,13 @@ export function AppearanceSection({ draft, updateDraft }: AppearanceSectionProps
         </div>
       </FieldRow>
 
-      <FieldRow label="Show WCAG criterion references" hint='Display criterion codes (e.g. 1.1.1) alongside issue titles' horizontal>
-        <Switch checked={showReferences} onCheckedChange={setShowReferences} />
-      </FieldRow>
-
       <FieldRow label="Animate scan progress" hint="Show live progress bar animation during active scans" horizontal>
-        <Switch 
-          checked={!draft.reduced_motion && animateProgress} 
+        <Switch
+          aria-label="Animate scan progress"
+          checked={!draft.reduced_motion}
           onCheckedChange={(val) => {
-            setAnimateProgress(val)
             updateDraft({ reduced_motion: !val })
-          }} 
+          }}
         />
       </FieldRow>
     </SectionCard>

@@ -1,5 +1,83 @@
 # Implementation Log
 
+## 2026-12-30 - Full project audit and fixes
+
+The whole project was checked, and every problem was written down in the [audit report](../audits/2026-12-30-full-project-audit.md) with its cause, its fix and the results. In short:
+
+- **Scans are faster.** The scanner now waits only until a page is quiet, and it loads the next page while it checks the current one. A single-page scan of the test website went from 5.2 s to 1.4 s, and a 5-page scan from 13.0 s to 5.9 s. The worker opens its browser before the first scan arrives.
+- **Screenshots show only the element.** A small button gives a small picture of that button. Multi-page scans have these pictures too.
+- **More correct results.** Links without text and pages with web components are now reported correctly.
+- **MCP is reliable.** A short problem at the login provider, a sleeping API or clocks that differ a little no longer end the connection. One tool call counts once towards the limit.
+- **Safer.** A password reset ends all sessions, login limits count each visitor on Vercel, login links cannot lead to another website, and missing secrets are reported in the log.
+- **Preferences are honest.** Options that do nothing yet are marked "Coming soon". A loading error can no longer replace your settings with default values.
+
+New settings: `SCAN_PAGE_CONCURRENCY` and `SCAN_RENDER_QUIET_MS`. Changed defaults: `SCAN_MAX_SCREENSHOTS` is 20 and `SCAN_RENDER_SETTLE_MS` is 0. `ENCRYPTION_KEY` and `SCAN_ALLOW_PRIVATE_TARGETS` now reach the containers in both Compose files. There is no new database migration.
+
+## 2026-12-05 - Smaller issue screenshot crops
+
+Issue screenshots now use a crop of at most 800 × 450 pixels around the visible part of the issue's element. If the element cannot be captured, the scanner uses a centered crop of the viewport. The browser still renders at its original viewport size for accessibility checks.
+
+Two runs per configuration used the live BBC Technology page, a fresh test database, and the same 512 MiB container limit. The peaks include the worker and Chromium.
+
+| Configuration | Peak total memory | Saved results per run |
+| --- | ---: | --- |
+| Previous crop, screenshots on | 484.2–486.0 MiB | 58 findings and two distinct images |
+| Smaller crop, screenshots on | 456.0–467.3 MiB | 58 findings and two distinct images |
+| Smaller crop, screenshots off | 415.4–421.2 MiB | 58 findings and zero images |
+
+The test reopened the database and decoded the saved JPEGs. It used inline image storage in isolation. Actual peaks can vary with the page and its resources.
+
+## 2026-12-05 - BBC Technology browser memory
+
+The BBC Technology single-page scan restarted the 512 MiB Render worker before it saved a page. In a local container using the worker image and public page assets, the original scan hit the memory limit during axe-core analysis with screenshots both enabled and disabled. Chromium was already carrying most of the memory after the page rendered and its advertising and analytics scripts had loaded. A 768 MiB baseline with screenshots disabled still reached 699.7 MiB.
+
+The shared browser context now skips a fixed set of background advertising and analytics requests. Direct visits to those sites continue normally. The filter leaves page content, styles, images, consent and subscription services available. Findings describe the page that the filtered browser rendered.
+
+| BBC Technology test (512 MiB cap) | Outcome |
+| --- | --- |
+| Before, screenshots enabled | Out-of-memory kill during axe-core, before capture |
+| Before, screenshots disabled | Out-of-memory kill during axe-core |
+| After, screenshots enabled | 457.8–462.0 MiB peak, two successful runs with two saved images each |
+| After, screenshots disabled | 407.3–409.2 MiB peak, two successful runs |
+| After, Chromium reused for both modes | Both runs completed, with a shared peak of 453.1 MiB |
+
+The capped runs used the live BBC page with public assets and an isolated database. Peak memory may vary as the page and its resources change.
+
+## 2026-12-05 - Worker memory and interrupted scans
+
+### What changed
+
+- The scanner requests full axe-core details for violations. The dashboard and scan history show when a worker is active, a scan is waiting to retry, a retry is active, or all attempts have failed.
+- The scan API can recover an expired worker claim during status reads. A live worker refreshes its claim during slow page analysis, and renewals pause if the worker stays quiet past its renewal window.
+- A retry updates findings for each page it finishes revisiting and keeps saved findings for untouched pages. Once the server accepts a cancellation request, the dashboard keeps showing it through any delayed status response.
+
+### Why
+
+The worker was killed on a single-page scan before it could save the page. The dashboard kept showing “Running” when it could only see the expired worker's last saved status. Retrying also used to delete findings from previously saved pages.
+
+### How it was verified
+
+The existing local worker image ran one synthetic page with 2,500 labeled fields and 12 failing buttons, an in-memory database, and a 512 MiB container cap. The container had no external network. Memory readings included the worker, Chromium, and the rest of the container.
+
+| Version | Screenshots | Peak memory | Outcome |
+| --- | --- | --- | --- |
+| Original | Default | 512.0 MiB | Out-of-memory kill during axe-core, before the page was saved |
+| Original | Off | 512.0 MiB | Out-of-memory kill in the paired run. An earlier run completed at 414.5 MiB. |
+| Fixed | Default | 432.8 and 435.7 MiB | Both runs saved one page, 12 findings, and nine distinct screenshots |
+| Fixed | Off | 380.8 MiB | Saved the same 12 findings |
+
+A separate local PostgreSQL exercise killed three real worker processes and verified that polling requeues an expired attempt, that a new worker can claim it, and that the last interruption is saved as a failure with the first attempt's findings still present. Backend and frontend regressions cover those transitions and cancellation. The measurements apply to the local fixture. Production behavior remains unverified.
+
+The follow-up regression tests hold a worker inside a slow page until its heartbeat renews, cancel a retry after it replaces one page's findings, and deliver an older poll after cancellation is accepted. A separate dashboard test checks that replacement findings arrive even when the total stays the same.
+
+The slow-worker and cancelled-retry checks also passed against isolated PostgreSQL. A fresh pair of runs of the dense page under the 512 MiB cap completed with the same 12 findings. Both runs reached the cap without an out-of-memory kill, so the earlier peak readings should not be treated as guaranteed headroom.
+
+## 2026-12-04 - Saved scans and local MCP verification
+
+Reports use the recorded scan state, scanned pages and saved WCAG setting. Legacy scans without a recorded setting display "Not recorded". The Issues page opens a linked scan outside the most recent 50 and can sort individual findings by the number of distinct pages with the same rule. Focused tests cover the report mapper, issue hook and scan repository.
+
+An official MCP client initialized against the local Next.js route, listed the three tools and called each against FastAPI with a synthetic SQLite scan. The same endpoint returned 401 with no token and 403 for an unlinked test identity.
+
 ## Documentation Rule
 
 Update this file every time a meaningful feature or milestone is completed.
@@ -18,6 +96,194 @@ This document is meant to support:
 - final report writing
 - testing evidence
 - supervisor updates
+
+## 2026-12-05 - Hosted MCP rollout and Auth0 account linking
+
+Preferences now checks the saved Auth0 link for the signed-in account and
+configured issuer. The button stays disabled after linking, including on refresh,
+and the Auth0 start and callback check for an existing link before continuing.
+
+- Added a Preferences entry point that binds the Auth0 authorization attempt to
+  the signed-in AccessAudit session and reuses the existing MCP link checks.
+- Deployed commit `b7163850b7f7104d03129fb0cfaf6c90e4822464` to Vercel. Codex
+  reported 154 frontend tests and TypeScript passing before the push.
+- Restored public discovery by removing the malformed origins override and
+  redeploying Vercel. Aligned the bridge settings on both services, then granted
+  the separate Auth0 linking application user-delegated `scans:read`.
+- Render recorded the successful production link (`POST /mcp/link` 200 at
+  13:24:58 UTC). ChatGPT returned one saved scan, with Render recording
+  `GET /mcp/identity` and `GET /mcp/scans` 200 at 13:26:37 UTC. The live check
+  covered this single ChatGPT scan-list request.
+- See the [MCP production runbook](../guides/mcp-production-runbook.md#december-5-rollout-and-validation)
+  for setup, troubleshooting, and the retest procedure.
+
+## 2026-11-04 - Authenticated Remote MCP Integration
+
+### What
+
+Added a stateless Streamable HTTP MCP endpoint in the existing Next.js Node
+deployment using official stable SDK v2.4.0, with current 2026-07-28 protocol and
+2025-era compatibility. Three read tools list scans, read summaries, and page
+through issues; a static resource explains usage and a prompt guides scan reviews.
+Strict schemas and SQL projections exclude screenshots, account settings, secrets,
+worker diagnostics, and unbounded issue collections.
+
+External OAuth JWTs require asymmetric JWKS verification, exact issuer/resource
+audience, expiry, stable subject, and `scans:read`. Account linking proves both an
+existing application session and the OAuth identity; unlinking immediately removes
+bindings. A dedicated internal assertion expires within 60 seconds, and FastAPI
+resolves the persisted binding and enforces scan ownership on each call. Migration
+`9848b576f076` adds identity links and shared atomic per-user request counters.
+
+Added configuration examples, Compose wiring, and the detailed
+[integration guide](../guides/mcp-integration.md). Applied compatible dependency
+security updates, including Next.js 15.5.28 and PostCSS 8.5.32; a narrow Next.js
+PostCSS override resolves its formerly pinned older copy. No forced major upgrade
+of the existing test framework was performed.
+
+### Why
+
+External assistants need delegated, scoped access to existing users' saved scans.
+The existing NextAuth login is an OAuth client, so a real external authorization
+server supplies consent, PKCE, registration and issuance. Keeping transport inside
+Next.js avoids another deployment while FastAPI remains the ownership boundary.
+Explicit links prevent email-based account guessing and shared counters preserve
+limits when API processes scale.
+
+### Files
+
+Frontend MCP route, metadata routes, linking route, and `src/lib/mcp/`; backend
+MCP router, authentication helper, repository projections, models and migration;
+MCP tests and the existing migration-head assertion; package manifests/lock;
+environment examples, both Compose files, README, architecture, feature checklist,
+documentation index, and the integration guide. Existing local secret files were
+not modified.
+
+### How verified
+
+- Backend: all 234 tests passed, including 33 new MCP cases; compilation passed.
+- Frontend: all 129 tests across 22 files passed, including 74 MCP cases;
+  TypeScript and production build passed.
+- Existing Chromium browser regression suite: all 16 tests passed against a
+  temporary production server, including sign-in, dashboard, scan cancellation,
+  responsive pages, keyboard dismissal/focus return, and report printing.
+- Official SDK clients exercised current and legacy discovery, tool calls,
+  resources and prompts with real ES256/JWKS fixtures. Backend tests exercised
+  real persisted app sessions, cross-user isolation, linking conflicts/revocation,
+  SQL paging/projections, and concurrent atomic rate accounting.
+- Independent review reproduced and fixed a reverse-proxy authority bug. A running
+  production Next.js server verified metadata HTTP 200, a canonical public Host
+  reaching the OAuth HTTP 401 challenge, and a foreign Host receiving HTTP 403.
+- The new migration's upgrade/downgrade/upgrade cycle passed on disposable SQLite
+  established at the preceding revision; the historical chain uses PostgreSQL
+  JSONB and was not initialized from zero on SQLite. No real database was changed.
+- Both Compose configurations validated with example environment values;
+  `git diff --check` passed. Local dependency inspection confirms Next.js resolves
+  PostCSS 8.5.32 consistently.
+
+### Remaining deployment prerequisites and limits
+
+Configure an OAuth provider, link actual users, migrate the intended PostgreSQL
+database, install HTTPS ingress and unauthenticated traffic controls, and verify
+real ChatGPT/Claude OAuth connections before public release. Provider JWT
+revocation normally waits for token expiry; unlinking provides immediate app-side
+revocation. No write tools or provider-specific onboarding wizard are included.
+Known development-only Vitest dependency advisories remain; a forced test-framework
+major upgrade is outside this change. The final dependency audit was not resubmitted
+after the PostCSS override; local resolution and build/tests were verified.
+
+## 2026-11-03 - Complete AccessAudit Interface Redesign
+
+### What
+
+Redesigned all 12 public/account/workspace routes using a shared semantic palette,
+Manrope typography, accessible control foundations and responsive page layouts.
+The public home/about pages now use a product-led finding/repair preview and open
+editorial layouts. Canonical auth pages and `/signup` share AuthShell and the same
+MarketingLogo as the workspace.
+
+Workspace navigation and mobile issue inspection now use Radix dialogs with
+Escape, focus containment and return. History rows provide real links and compare
+checkboxes. Reports use responsive natural flow and keep page findings in print.
+Preferences have associated labels, selected-state announcements and readable
+descriptions. Nonfunctional placeholder actions and the local-only WCAG-display
+toggle were removed. No backend, auth, scan hook, API mapping or dependency changes.
+
+### Why
+
+The old interface combined dense small type, low-contrast descriptions, repeated
+gradient/card treatments and inconsistent auth layouts. Mobile issue details were
+unavailable; history rows required a pointer; the mobile sidebar lacked keyboard
+focus management. The redesign addresses those usability issues while retaining
+working scan, queue, report, AI guidance, export and preference-save behavior.
+
+### Files
+
+- `frontend/src/app/globals.css` and root/route-group layouts
+- Public, auth, dashboard, home, issues, history, report, preference and UI components
+- Auth/navigation/disclosure/history/provider component regression tests
+- `frontend/e2e/redesign.spec.ts`
+- `docs/design/2026-11-03-accessaudit-redesign.md`, README, architecture and checklist
+
+### How verified
+
+- `npm run build`: passed; all routes compiled and generated.
+- `npx.cmd tsc --noEmit --incremental false`: passed.
+- `npm test`: 17 files / 55 tests passed.
+- Complete Playwright suite on production preview: 16 tests passed.
+- All 12 routes checked at 320, 375, 768, 1024 and 1440px: no horizontal overflow;
+  no automated WCAG A/AA violations from the vendored axe engine.
+- Desktop/mobile/tablet, inspector and print screenshots reviewed; generated
+  evidence retained locally in ignored `output/playwright/`.
+- Subagent source/accessibility review; action, muted-copy, control-boundary and
+  score-text contrast corrections integrated.
+
+### Remaining verification limits
+
+Real provider-backed scans, external Google OAuth and backend persistence were
+not re-run; browser tests use deterministic API fixtures. Manual screen-reader
+and real-device cross-browser testing remain separate. Existing legal placeholder
+links and globally unapplied theme/high-contrast/density preferences remain.
+
+## 2026-06-18 - Junior Developer Documentation Refresh
+
+### Completed work
+
+- rewrote the root README as the beginner entry point for purpose, stack, setup, commands, API/data overview, safe changes, risks, and troubleshooting
+- expanded the documentation index so each document has one clear role
+- added an architecture change map, configuration reference, testing/debugging strategy, risk notes, glossary, deployment reference, and open questions
+- marked the database and backend-persistence guides as historical instead of letting future-tense wording appear current
+- aligned the feature checklist with the implemented Google auth route and the actual CI gates
+- replaced stale Next.js 14 and `tailwind.config.js` guidance in `CLAUDE.md` with the current Next.js 15/Tailwind v4 structure
+- replaced the generic Alembic README with project-specific migration instructions
+- normalized the frontend environment example and documented the Google OAuth secret relationship
+
+### Files changed
+
+- `README.md`
+- `CLAUDE.md`
+- `frontend/.env.example`
+- `backend/alembic/README`
+- `docs/README.md`
+- `docs/architecture/system-architecture.md`
+- `docs/guides/database-setup-guide.md`
+- `docs/guides/docker-setup-guide.md`
+- `docs/implementation/backend-persistence-implementation-guide.md`
+- `docs/tracking/feature-checklist.md`
+- `docs/tracking/implementation-log.md`
+
+### Verification
+
+- compared routes, schemas, models, worker behavior, configuration, frontend callers, tests, Compose files, and CI against the updated docs
+- `git diff --check` passed; Git reported line-ending conversion warnings only
+- no application test suite was run because this change only updates documentation and the environment example
+
+### Open questions
+
+- confirm production secrets, migration state, Cloudinary, and Google OAuth configuration in the deployed environments
+- choose a transactional email provider for password reset links
+- decide whether public URL scanning needs private-network and metadata-address blocking
+- choose the first browser end-to-end flows and add build/coverage gates to CI
 
 ## 2026-05-23 - Persist Issue Screenshots For Worker Scans
 
@@ -2656,3 +2922,512 @@ Added the public AccessAudit home landing page and moved the authenticated dashb
 ### Outcome
 
 Unauthenticated visitors now see a public AccessAudit landing page at `/`, while signed-in users continue to use the guarded dashboard at `/dashboard`.
+
+## 2026-05-30 - Public Auth Pages (Login / Register)
+
+### Completed work
+
+Added a shared public auth route group with pixel-faithful Login and Register pages reimplemented from the `accessaudit_auth.html` reference as React/Next + Tailwind (no ported CSS):
+
+- added `frontend/src/app/(auth)/layout.tsx` with the left teal brand panel (logo, headline, 3 trust points, footer) that collapses to a slim header at <=860px, plus the shared "Back to home" link and segmented control
+- added `frontend/src/app/(auth)/login/page.tsx` and `register/page.tsx` as client pages with controlled inputs and no-op stubbed submit handlers (no real auth wiring)
+- added auth components: `AuthSegmentedControl` (Next `<Link>`s with route-based active state and `aria-current="page"`), `GoogleButton` (UI-only, inline multicolour brand "G"), `PasswordField` (show/hide toggle), `PasswordStrengthMeter` (token-driven 3-segment meter)
+- added shadcn `ui/label.tsx` and `ui/checkbox.tsx` primitives (existing `radix-ui` dependency; no new deps)
+- added `lib/types/auth.ts` (`LoginInput`, `RegisterInput`)
+- registered central tokens/utilities in `globals.css`: `--container-auth-card`, `--container-auth-copy`, `--grid-template-columns-auth`, `--breakpoint-auth` (860px), `--shadow-logo`, and `auth-brand-panel`/`auth-brand-glow`/`auth-brand-dots` decorative classes
+- removed the old `/login` and `/register` AuthCard routes that collided with the new group (the separate `/signup` route still uses `AuthCard`)
+
+### Verification
+
+- frontend typecheck and lint passed via `npx next build` ("Compiled successfully", "Linting and checking validity of types")
+- production build passed; `/login` and `/register` prerender as static routes
+- confirmed all custom tokens/utilities emit CSS in the built stylesheet, including the `auth:` responsive variant under `@media (min-width:53.75rem)`
+
+### Outcome
+
+Unauthenticated visitors get a consistent, accessible Login/Register experience sharing one brand-panel layout, styled entirely with Tailwind token utilities (no hex, no arbitrary values, no inline styles).
+
+## 2026-05-30 - Public About Page
+
+### Completed work
+
+Added the public `/about` marketing page inside the existing `(marketing)` route group:
+
+- implemented `frontend/src/app/(marketing)/about/page.tsx` with page metadata, rendered inside the shared marketing layout (no `DashboardShell`)
+- added section components under `frontend/src/components/marketing/about/`: `AboutHero`, `ProblemStats`, `MissionProse`, `Principles`, `StoryBand`
+- reused the shared `SiteHeader`, `SiteFooter`, `Reveal`, `SectionHeading`, and `FinalCta` components
+- reused central marketing utilities (`marketing-wrap`, `marketing-section-pad`, `marketing-hero-mesh`, `marketing-hero-fade`, `marketing-band-card`) so all styling stays Tailwind-only with no hex, arbitrary values, or inline styles
+- isolated the origin-story copy inside `StoryBand` and the statistic figures inside `ProblemStats`, with a code comment flagging the stats as illustrative pending source verification before public launch
+- updated `SiteHeader` to mark the active route link with `aria-current="page"` and an active text style, and pointed the home-anchor nav/footer links at `/#features` and `/#how` so they work cross-page; `About` now links to `/about`
+
+### Verification
+
+- frontend typecheck passed with `npx tsc --noEmit`
+- frontend production build passed with `npm run build` (`/about` prerendered as static content)
+- Playwright reduced-motion screenshots captured at 1440, 900, and 560 px confirmed pixel-faithful layout against the HTML reference and correct responsive collapse
+
+### Outcome
+
+Visitors can reach a public About page at `/about` describing the problem, mission, guiding principles, and origin story, with the shared header showing the active About state.
+
+### Next step
+
+Replace the illustrative ProblemStats figures with source-verified statistics and live citation links before public launch.
+
+## 2026-05-30 - Functional Auth Wiring (credentials, remember-me, Google + reset scaffolds)
+
+### Completed work
+
+Made the public Login/Register pages fully interactive and added scaffolds for the two flows that had no existing backend (Google OAuth and password reset):
+
+Frontend
+- login/register now submit through `useAuth()` (Auth.js credentials), with client-side validation, inline accessible error/success alerts (`AuthAlert`, role=alert/status), loading + disabled button states to prevent double submit, and post-auth redirect to `/dashboard`
+- "Remember me" is threaded credentials -> Auth.js (`remember` flag); session lifetime is capped at the backend 7-day token TTL when remembered, otherwise a short 12h logical lifetime enforced in the jwt/session callbacks
+- register gates "Create account" behind the required Terms/Privacy checkbox and auto-logs-in the new account
+- `GoogleButton` triggers the Auth.js Google provider; added `signInWithGoogle` to `AuthContext`
+- new `(auth)` pages `/forgot-password` and `/reset-password` (token from query, `Suspense`-wrapped `useSearchParams`)
+- `auth-options.ts` adds an env-gated `GoogleProvider` and exchanges the Google-verified profile for a backend session token via `POST /auth/google` (using the shared `OAUTH_PROXY_SECRET`); without the token exchange the app's bearer-token API contract would break
+- added `lib/auth.ts` helpers `requestPasswordReset` / `resetPassword`; extended next-auth type augmentation
+
+Backend
+- `POST /auth/google` (create-or-link a passwordless account, mint a session token; guarded by `OAUTH_PROXY_SECRET`)
+- `POST /auth/forgot-password` (generic response to avoid email enumeration; issues a single-use reset token; reset-link logging is local-dev only behind `PASSWORD_RESET_LOG_LINKS=true` - email delivery is a TODO)
+- `POST /auth/reset-password` (validates the token, updates the password, and invalidates remaining unused reset tokens for the user)
+- new `password_reset_tokens` table (model + alembic `9848b576f071`), repository helpers (`get_or_create_oauth_user`, reset-token CRUD, `update_user_password`), and service helpers (`unusable_password_hash`, `generate_reset_token`)
+- wired optional `GOOGLE_CLIENT_ID/SECRET`, `OAUTH_PROXY_SECRET`, `FRONTEND_BASE_URL` env into both compose files and the frontend `.env.example`
+
+### Verification
+
+- frontend production build passed with `npx next build` (routes `/login`, `/register`, `/forgot-password`, `/reset-password` all generated)
+- backend compiled with `compileall`; `app.main` imports cleanly
+- `pytest tests/test_api_smoke.py tests/test_auth_unit.py` -> 27 passed, including new smoke tests for `/auth/google` (secret enforcement + token mint) and the forgot/reset flow (no email enumeration, token consume, password update)
+
+### Outcome
+
+Email/password login and registration are production-ready against the existing backend. Google sign-in and password reset are coherent end-to-end scaffolds: they compile, are tested, and need only real Google credentials and a transactional-email integration to go live.
+
+### Follow-ups (not yet wired)
+- send the password-reset link by email instead of relying on local-only log output
+- supply real `GOOGLE_CLIENT_ID/SECRET` + `OAUTH_PROXY_SECRET` and finish Google account-linking policy
+- run `alembic upgrade head` to create `password_reset_tokens` in each environment
+
+## 2026-06-17 - Password Reset Token Safety and Logging Guard
+
+### Completed work
+
+Tightened the password reset scaffold so reset links are safer before email delivery is implemented:
+
+- added repository support to invalidate all unused password reset tokens for a user with one shared consumed timestamp
+- updated `/auth/forgot-password` so requesting a new reset link invalidates older unused links before storing the new token
+- updated `/auth/reset-password` so a successful password change invalidates every remaining unused reset token for that user
+- changed reset-link console output to require `PASSWORD_RESET_LOG_LINKS=true`; the default is no reset-link logging
+- added `PASSWORD_RESET_LOG_LINKS: ${PASSWORD_RESET_LOG_LINKS:-false}` to both Compose backend services
+- updated README, architecture, and checklist documentation with the new reset-token lifecycle and local-only logging flag
+
+### Verification
+
+- `pytest -q tests/test_auth_unit.py tests/test_api_smoke.py` -> 30 passed
+- `pytest -q` -> 55 passed
+- `python -m compileall app` -> passed after rerunning outside the sandbox because the sandbox could not write `.pyc` files
+- `git diff --check` -> passed, with line-ending warnings only
+
+### Manual setup
+
+For local password-reset testing before transactional email is wired, set `PASSWORD_RESET_LOG_LINKS=true` in an uncommitted local `.env` and confirm `FRONTEND_BASE_URL` points to the frontend URL. Keep `PASSWORD_RESET_LOG_LINKS` unset or `false` in shared and production environments.
+
+### Follow-up
+
+Wire transactional email delivery for password reset links so local-only log output is no longer needed.
+
+## 2026-07-12 - Scan Performance Overhaul (Browser Reuse, Screenshot Pipeline, Streaming Partial Results)
+
+### Why
+
+Production scans (single and multi-page) felt very slow. Profiling the scan path found four compounding bottlenecks: a fresh Chromium launch for every page, per-issue screenshots each followed by a blocking Cloudinary upload, long fixed render waits, and results only becoming visible after the entire job finished. The worker also polled for new jobs every 2 seconds and ran as a single fixed-name container that could not scale.
+
+### Completed work
+
+Backend (`backend/app/services/page_scanner.py`)
+- new `BrowserSession` class: one lazily-launched Playwright Chromium instance shared by every page in a scan job; each page gets a fresh browser context; the browser relaunches on the next page if it crashes; `scan_page` owns and closes the session
+- `_scan_rendered_page` and `_run_playwright_analysis` accept the shared session instead of launching their own browser per page
+- new screenshot pipeline `_attach_issue_screenshots`: captures one screenshot per unique element selector (issues sharing a selector - or the viewport fallback - share a capture), then uploads unique captures concurrently in a `ThreadPoolExecutor` instead of blocking the browser loop per issue; replaces `_capture_issue_screenshot`
+- trimmed render waits: `networkidle` ceiling 5s -> 3s and settle wait up to 1.5s -> up to 0.6s for navigated pages; the fixed 1200ms `set_content` settle became a load-state wait (max 2s) + 200ms
+- `CrawlQueueState` now carries the cumulative issues found so far, published after each scanned page
+
+Backend (`backend/app/repositories/scan_repository.py`, `backend/app/scan_worker.py`, `backend/app/main.py`)
+- `update_scan_progress` accepts `issues=` and persists partial per-page issue records plus live summary counts using replace-style writes (`_replace_scan_issue_records`), so repeat publishes and worker retries never duplicate records
+- `complete_running_scan` uses the same replace helper for the final authoritative write
+- both queue-control `publish` callbacks (worker mode and in-process background mode) pass the streamed issues through
+- default worker poll interval lowered from 2.0s to 0.5s
+
+Frontend (`frontend/src/hooks/useDashboardScan.ts`)
+- while polling a queued/running scan, partial issues and summary counts now stream into the dashboard result view instead of waiting for completion, and the progress text shows a live "N issues found so far" count
+
+Deployment (`docker-compose.yml`, `docker-compose.dev.yml`)
+- scan-worker `container_name` removed and `deploy.replicas: ${SCAN_WORKER_REPLICAS:-1}` added so workers scale horizontally (`docker compose up --scale scan-worker=N`); safe because job claiming uses `FOR UPDATE SKIP LOCKED`
+- poll interval is env-driven with the new 0.5s default in both compose files
+
+### Verification
+
+- TDD: 8 new failing tests written first (browser-session reuse, screenshot dedupe/concurrent upload, queue-state issues, partial-issue persistence, complete-scan replace semantics, worker publish, poll default, frontend streaming), then implementation
+- backend: `python -m compileall app` passed; `pytest -q tests` -> 62 passed
+- frontend: `npx tsc --noEmit` clean; `npx vitest run` -> 12 passed; `npm run build` succeeded
+- end-to-end with real Chromium against a local 3-page test site: multi-page crawl scanned 3 pages in 4.3s with exactly 1 browser launch (previously 3 launches); single-page scan produced 13 issues, all with screenshots, including 7 axe-core issues
+
+### Next step
+
+Optional follow-ups: bounded intra-crawl page concurrency (async Playwright), capping screenshots per page for very issue-dense sites, and moving from DB polling to a Redis-backed queue if job volume grows.
+
+## 2026-11-02 - Branch Reconciliation (master merged into fullstack-dev)
+
+### Completed work
+
+- merged `master` into `fullstack-dev`; merged tip is `4e329f6` (`Merge branch 'master' into fullstack-dev`)
+- verified the merged tree is content-identical to `master` (`git diff master` empty): Google sign-in, forgot/reset-password pages, the public `/about` page, streamed partial scan results, shared-browser scan performance work, worker replica scaling, and master's newer docs all arrived through the merge
+- created safety tag `safety-pre-merge-20261102` before merging and fast-forwarded local `master` to the same tip; nothing was pushed
+- confirmed the pre-merge `fullstack-dev` branch had no content that `master` lacked; the credentials-auth pages were superseded by master's superset implementation
+- created `docs/tracking/feature-inventory.md` (report-ready baseline at `4e329f6`) as a reference snapshot while `feature-checklist.md` remains the status source of truth
+
+### Why
+
+Two divergent lines of work (public auth/about/marketing pages versus auth/scan-performance work) needed a single coherent tree before final-report evidence could be collected. Merging into `fullstack-dev` preserved both histories while making the local tree exactly match `master`, so every later feature, test, and document update references one tip.
+
+### Files changed
+
+- repository branch state only (merge commit `4e329f6`); the merged tree has no content difference from `master`
+- `docs/tracking/feature-inventory.md` (new inventory baseline)
+
+### Verification
+
+- `git log --oneline -1` -> `4e329f6 Merge branch 'master' into fullstack-dev`
+- `git diff master` -> empty
+- `git tag --list 'safety-*'` -> `safety-pre-merge-20261102`
+- no push performed
+
+### Next step
+
+Close the gaps recorded in the inventory on top of the merged tree (patch-bundle export, preference-driven scans, notification preferences, scan cancel, browser E2E, frontend build gate), then re-synchronise the tracking docs.
+
+## 2026-11-02 - Backend: Patch Bundles, Preference-Driven Scans, Notification Preferences, Scan Cancel
+
+### Completed work
+
+Patch-bundle export:
+- added `GET /scans/{scan_id}/repair-suggestion-bundle?format=markdown|json` (bearer auth, ownership scoped); unsupported formats return 400 and another user's scan returns 404
+- new `backend/app/services/repair_bundle_service.py` renders a single export envelope `{scan_id, generated_at, filename, content_type, group_count, generated_count, missing_count, content}`; markdown includes scan URL/date/status/score, full generated suggestions (title/rule/severity/affected counts and pages/provider/model/explanation/impact/fix/optional before-after code/confidence/limitations), and a "Not yet generated" section for uncovered groups; the JSON format mirrors the same data; no secrets are included
+- filename pattern `accessaudit-repair-bundle-<scan8>.md|json`
+
+Preference-driven scan execution:
+- new `backend/app/services/scan_options_resolver.py` merges explicit `POST /scan/page` fields (via Pydantic `model_fields_set`) over saved `AppPreferences`, so omitted fields inherit the user's saved defaults and explicit request values always win; multi-page limits are still clamped to 5 in the dashboard flow
+- resolved settings are persisted in `scan_options` for queued jobs, so the worker reconstructs exactly the same configuration
+- added `wcag_standard` and `include_best_practices` to `ScanOptions` and threaded them through `page_scanner.py` into `axe_scanner.build_axe_tag_values`; WCAG preferences now map to axe `runOnly` tags: `wcag2a` base plus version A/AA tags (`wcag21a/aa`, `wcag22a/aa`), AAA selections add AAA tags, A-only selections drop every AA tag, and `best-practice` is included unless opted out; default standard is `wcag21aa` (migration `...f074` backfills stored `wcag2aa` rows and sets the new server default)
+
+Notification preferences:
+- migration `...f072` adds `notify_score_threshold_enabled` (bool, default false), `notify_score_threshold` (int, default 70, validated 0-100) and `notify_severities` (JSONB, default `["high"]`, validated against high/medium/low) to `app_preferences`
+- model, request/response schemas, partial `PUT /preferences`, `GET /preferences`, and `/preferences/reset` all carry the new fields; existing `notify_on_*` toggles keep working; delivery stays frontend-side (no SMTP/email transport)
+
+Scan cancel:
+- migration `...f073` adds `scan_runs.cancel_requested_at`
+- added `POST /scans/{scan_id}/cancel` (bearer auth, ownership scoped): queued scans become `cancelled` immediately with `completed_at`, `duration_seconds`, and `error_message = "Cancelled by user"`; running scans persist the cancel flag; terminal scans return 409; other users' scans return 404
+- `scan_repository.py` gained `cancel_requested_at`-aware status handling (`cancelled` terminal status, `request_scan_cancel`, `is_scan_cancel_requested`, `mark_scan_cancelled`); cancelled scans are never requeued or retried, stale recovery respects the flag, and a late cancel never overwrites a completed result
+- `page_scanner.py` exposes a `should_cancel` hook and raises `ScanCancelled` between pages; `scan_worker.py` checks the flag before claiming work, between pages, and after the final page, and marks the run `cancelled` with partial results preserved
+- saved-scan responses expose `cancel_requested_at` and the `cancelled` status; history list filters accept it
+
+### Why
+
+The product promised preferences that actually drive scans, WCAG targeting that changes axe coverage, actionable grouped repair output that can leave the product, notification settings that are not decorative, and a way to stop long crawls. These were the four highest-impact gaps recorded in `feature-inventory.md`.
+
+### Files changed
+
+- `backend/app/main.py`
+- `backend/app/models/scan.py`, `backend/app/models/preferences.py`
+- `backend/app/schemas/scan.py`, `backend/app/schemas/history.py`, `backend/app/schemas/preferences.py`, `backend/app/schemas/repair_suggestion.py`
+- `backend/app/repositories/scan_repository.py`
+- `backend/app/services/repair_bundle_service.py`, `backend/app/services/scan_options_resolver.py`, `backend/app/services/page_scanner.py`, `backend/app/services/axe_scanner.py`
+- `backend/app/scan_worker.py`
+- `backend/alembic/versions/9848b576f072_add_notification_preferences.py`, `9848b576f073_add_scan_cancel_request.py`, `9848b576f074_default_wcag_standard_wcag21aa.py`
+- `backend/tests/test_bundle_and_cancel_api.py`, `test_preferences_unit.py`, `test_repair_bundle_unit.py`, `test_scan_cancel_unit.py`, `test_scan_options_resolver_unit.py`, plus extensions to existing tests
+
+### Verification
+
+- `python -m compileall app` passed
+- `python -m pytest -q tests` -> `130 passed in 7.14s` (was 62)
+- Alembic chain is linear with a single head: `...f071 -> ...f072 -> ...f073 -> ...f074`
+- bundle format errors, cross-user 404s, preference inheritance and override, axe tag mapping, cancel status transitions, worker cancel/retry behaviour, and notification preference round-trips are covered by the suites above
+
+### Next step
+
+Frontend consumes the new contracts (export UI, notification preferences, cancel UI); keep `axe_scanner.build_axe_tag_values` as the single place where a WCAG standard becomes axe tags.
+
+## 2026-11-02 - Frontend: Export-All Patches, In-App Notifications, Scan Cancel UI
+
+### Completed work
+
+- enabled "Export all patches" in the Reports AI suggestions tab: fetches `GET /scans/{id}/repair-suggestion-bundle?format=markdown` with the session bearer token, downloads the returned `content` as `filename` via the new `lib/download.ts` helper, shows a loading label ("Preparing bundle..."), an inline error (`data-testid="ai-export-error"`), and a success summary of generated/missing group counts (`data-testid="ai-export-status"`); disabled when no scan or no groups
+- wired the Preferences notification section to the persisted backend fields: `notify_score_threshold_enabled`, `notify_score_threshold`, and `notify_severities` now read/write through the `PreferencesContext` draft/save/reset flow instead of component-local state, while the existing `notify_on_*` toggles keep working
+- added in-app terminal scan notifications: the pure policy in `lib/scan-notifications.ts` evaluates scan complete, scan failed, high-severity issues, low score (threshold enabled and `score <= threshold`), and cancelled; `components/home/ScanNotifications.tsx` renders dismissible `role="status"`/`aria-live="polite"` banners near the progress panel and respects the user's preferences
+- added the dashboard cancel flow: `ScanToolbar` shows "Cancel scan" (`data-testid="cancel-scan-button"`) only while a queued/running scan exists, opens an inline "Cancel this scan?" confirmation group with "Yes, cancel scan" (`confirm-cancel-scan`) and "Keep scanning" (`dismiss-cancel-scan`), and shows a disabled "Cancelling..." state in flight
+- `useDashboardScan` stops the poll timer and fake progress interval on cancel, keeps partial issues on screen, sets progress state/text to `Scan cancelled - partial results are kept below.`, disables queue actions, raises a neutral "Scan cancelled" notification, and surfaces the backend 409 as "This scan has already finished. Refresh scan history to see the final result."
+- cancelled status is rendered distinctly across the UI: dashboard progress state, scan-history filter pill ("Cancelled"), history rows (`Cancelled — <date>` with no score), and the AI/report pages keep working from the preserved partial data
+
+### Why
+
+Users could not take the generated repair guidance out of the product, notification settings persisted without any visible effect, and long worker-backed crawls had no stop control. These changes close the last user-visible gaps recorded in `feature-inventory.md` for the current release.
+
+### Files changed
+
+- `frontend/src/lib/saved-scans.ts` (bundle fetch + `cancelSavedScan` + `ScanAlreadyFinishedError`), `frontend/src/lib/download.ts` (new), `frontend/src/lib/scan-notifications.ts` (new)
+- `frontend/src/lib/contexts/PreferencesContext.tsx`
+- `frontend/src/hooks/useDashboardScan.ts`
+- `frontend/src/components/home/ScanToolbar.tsx`, `frontend/src/components/home/ScanNotifications.tsx` (new)
+- `frontend/src/components/reports/AiSuggestionsTab.tsx`
+- `frontend/src/components/preferences/NotificationsSection.tsx`
+- `frontend/src/components/scan-history/ScanHistoryFilterBar.tsx`, `ScanHistoryRow.tsx`
+- `frontend/src/app/(dashboard)/dashboard/page.tsx`, `frontend/src/app/(dashboard)/scan-history/page.tsx`
+- tests: `ScanNotifications.test.tsx`, `ScanToolbar.test.tsx`, `NotificationsSection.test.tsx`, `download.test.ts`, `scan-notifications.test.ts` (new) and updated `AiSuggestionsTab.test.tsx`, `useDashboardScan.test.tsx`
+
+### Verification
+
+- `npx tsc --noEmit` clean
+- `npm test` -> `11 passed` test files, `41 passed` tests (was 12)
+- `npm run build` succeeded (15 routes plus middleware)
+
+### Next step
+
+The Playwright browser E2E suite added the same day covers the cancel contract end to end; keep the labels/selectors in `ScanToolbar` and the notification banner in sync if that markup is refactored.
+
+## 2026-11-02 - Infra: Playwright Browser E2E Suite And Frontend Production Build CI Gate
+
+### Completed work
+
+- added a Playwright browser E2E suite under `frontend/e2e/` with `frontend/playwright.config.ts` (chromium project, baseURL `http://127.0.0.1:3000`, `webServer: npm run build && npm run start -- --hostname 127.0.0.1 --port 3000`, `reuseExistingServer` locally, CI retries 1 / workers 1, list + HTML reporter, trace and screenshot on failure); the suite initially used `npm run dev`, but dev-server HMR recompiles during a two-test run left the second page stuck on the session-loading state, so the web server was switched to a production build, after which the full suite passed 8/8
+- the suite runs with **no backend, database, scan worker, or AI provider**: network helpers (`e2e/helpers/backend.ts`, `fixtures.ts`) stub preferences, `POST /scan/page`, scan polling, and cancel with deterministic payloads; authenticated specs mint a real signed NextAuth JWT session cookie (`e2e/helpers/session.ts`) so the middleware guard and `useSession()` behave exactly as in production
+- spec coverage: marketing landing page + registration form, login rendering and client-side validation, anonymous `/dashboard` -> `/login` guard redirect, authenticated dashboard scan flow with mocked issues, and scan cancel (button visible while queued/running, inline confirm, single authenticated `POST /scans/{id}/cancel`, cancelled progress/banner state, dismiss path)
+- added `test:e2e` (`playwright test`) and `test:e2e:report` npm scripts; scoped the Vitest `include` to `src/**` so the Playwright specs are not collected by `npm test`
+- added two CI jobs to `.github/workflows/quality-gate.yml`: `frontend-build` (placeholder `NEXT_PUBLIC_API_BASE_URL`/`AUTH_API_BASE_URL`/`AUTH_SECRET`/`NEXTAUTH_URL` + `npm run build`) and `frontend-e2e` (`playwright install --with-deps chromium`, `npm run test:e2e`, artifact upload of `frontend/playwright-report` + `frontend/playwright-results` on failure); the existing typecheck and backend jobs are unchanged
+
+### Why
+
+Two long-standing checklist gaps were the browser end-to-end suite and the frontend production build gate. The E2E suite exercises real Next.js routing, middleware, and client data flows without needing the full local stack, while the build gate catches production-build regressions that typechecking and jsdom tests cannot.
+
+### Files changed
+
+- `frontend/playwright.config.ts` (new)
+- `frontend/e2e/helpers/env.ts`, `session.ts`, `fixtures.ts`, `backend.ts` (new)
+- `frontend/e2e/landing.spec.ts`, `auth-login.spec.ts`, `auth-guard.spec.ts`, `dashboard.spec.ts`, `scan-cancel.spec.ts` (new)
+- `frontend/package.json` (scripts)
+- `frontend/vitest.config.mts` (`include` scoped to `src/**`)
+- `.github/workflows/quality-gate.yml` (`frontend-build` and `frontend-e2e` jobs)
+
+### Verification
+
+- `npx playwright test --list` -> 8 tests in 5 files
+- `npx playwright test` -> `8 passed (58.8s)` locally against the production-build web server (`npm run build && npm run start`); the scan-cancel spec was also re-run repeatedly (2/2 each time) to confirm the earlier dev-server flake was gone
+- CI-simulated run (`CI=true`, `.env.local` removed, workflow env only) -> 8 passed
+- `npx tsc --noEmit --incremental false` clean; `npm test` -> 11 files / 41 tests passed; `npm run build` -> succeeded (15 routes + middleware), also verified without `.env.local`
+
+### Next step
+
+Keep the two new CI jobs green on future PRs, and extend the suite when the remaining planned remediation UI lands. Playwright output folders are now listed in `.gitignore`.
+
+## 2026-11-02 - Documentation Sync: Checklist, Log, Architecture, README
+
+### Completed work
+
+- `docs/tracking/feature-checklist.md`: added/flipped items for the four backend features, the three frontend flows, and the two quality items (frontend production build gate, browser E2E); refreshed the backend/frontend suite items with the current test counts (130 backend, 41 frontend)
+- `docs/tracking/implementation-log.md`: added dated entries for branch reconciliation, the backend workstream, the frontend workstream, the infra workstream, and this documentation sync
+- `docs/architecture/system-architecture.md`: documented the two new routes, the preference resolution + WCAG-to-axe tag mapping, the notification preference fields and in-app delivery flow, the scan cancel lifecycle, migration head `9848b576f074`, and the new E2E/CI testing structure
+- root `README.md`: added the E2E commands and Chromium prerequisite, the new API routes and optional `POST /scan/page` behaviour, migration/head notes, and an updated gap list (export-all patch generation is now implemented; conversational assistant, email delivery, deployment evidence, and coverage thresholds remain)
+
+### Why
+
+`docs/README.md` requires tracking, architecture, and README updates whenever behavior changes. After the merge and the four workstreams the docs no longer matched the code (routes, migrations, test counts, and gaps were stale).
+
+### Files changed
+
+- `docs/tracking/feature-checklist.md`
+- `docs/tracking/implementation-log.md`
+- `docs/architecture/system-architecture.md`
+- `README.md`
+
+### Verification
+
+- cross-checked against the code at `4e329f6`: routes in `backend/app/main.py`, new services, migrations `...f072`/`...f073`/`...f074`, and frontend export/cancel/notification components
+- re-ran the evidence commands: `pytest -q tests` -> `130 passed`; `npm test` -> 41 passed; `npx playwright test` -> 8 passed; `npx tsc --noEmit` clean; `npm run build` -> 15 routes + middleware
+- `git status` shows only the three tracking/architecture docs plus the root README changed by this entry
+
+### Next step
+
+Keep the log append-only; the Lead-owned `docs/README.md` index and `docs/tracking/feature-inventory.md` status table need their own refresh, and future entries should be added when the conversational assistant or hosted deployment verification evidence lands.
+
+## 2026-11-03 - Performance Baseline And Benchmark Harness
+
+### Completed work
+
+- added a reproducible benchmark harness under `scripts/perf/`: `bench_scan.py` (scanner-level, local deterministic fixtures) and `bench_db.py` (repository-level, in-memory SQLite seeded with 200 scans × 100 issues plus a second user for scoping)
+- scanner scenarios: clean page, issue-dense page with screenshots, issue-dense without screenshots, JS-rendered SPA, 5-page crawls at delay 0 and delay 250 ms, browser-unavailable raw-HTML fallback, plus later worker-mode and render-failure scenarios; 1 warm-up + 7 measured iterations (single-page) and + 5 (multi-page), medians/p90/stdev recorded
+- phase instrumentation without editing application code (monkeypatched `BrowserSession`, render waits, axe run, screenshot pipeline, parse/checks, fetch) plus a cold-vs-warm process study and axe-cache cold/warm measurement
+- captured machine, Python/Playwright/Chromium versions, per-iteration samples, phase shares, issue counts, and SHA-256 hashes of the JSON artifacts
+- wrote the baseline report with a ranked bottleneck list: per-job browser lifecycle ≈1.7 s/scan, render waits ≈895 ms/page, screenshots ≈1.5 s on dense pages, axe CDN cold ≈294 ms, crawl-memory 797 ms/20,200 ORM rows, history N+1 45 SQL statements at limit 50, progress write amplification 5 row-writes per final issue
+
+### Why
+
+The scan pipeline was slow in production and local runs. Optimising without a measured baseline would have been guesswork; the harness makes the bottleneck ranking and the later before/after comparison reproducible on this machine.
+
+### Files changed
+
+- `scripts/perf/bench_scan.py`, `scripts/perf/bench_db.py`
+- `scripts/perf/baseline.json`, `scripts/perf/db_baseline.json`, `scripts/perf/baseline_addendum.json`
+- `docs/architecture/performance-baseline.md`
+
+### Verification
+
+- baseline medians (production per-call shape): single clean 2,783.3 ms; issue-dense + screenshots 4,279.9 ms; 5-page crawl delay 0 7,254.4 ms; delay 250 8,577.3 ms
+- DB baseline: crawl-memory 797.52 ms / 2 SQL / 20,200 ORM rows; history limit 50 92.42 ms / 45 SQL; progress publish 127.19 ms / 2,500 row writes (3.0× insert amplification); axe cold fetch 294.0 ms
+- scanner run 257.5 s, DB run 23.9 s; host calibration drift +3.8 % recorded
+
+### Next step
+
+Implement scanner/DB/API/frontend optimisations against the ranked bottlenecks, then re-run the same harness for a like-for-like comparison.
+
+## 2026-11-03 - Scanner Engine: Worker Browser Reuse, Render Waits, Screenshot Cap, Vendored axe-core, SSRF
+
+### Completed work
+
+- added `browser_session` injection to `scan_page()`; `scan_worker.py` now owns one process-level `BrowserSession` (`WorkerBrowserManager`) reused across queued jobs, recreated on disconnect/browser-fatal errors, recycled after `SCAN_BROWSER_MAX_JOBS` (default 250), and closed on shutdown. `SCAN_BROWSER_REUSE_ENABLED=false` restores the old per-scan lifecycle for rollback/local direct mode
+- tuned render waits: `SCAN_RENDER_IDLE_TIMEOUT_MS` (default 1500, was effectively 3000) and `SCAN_RENDER_SETTLE_MS` (default 100, was 250–600), keeping the `load` + network-idle waits so late-rendered SPA content is still captured
+- capped screenshots per page with `SCAN_MAX_SCREENSHOTS` (default 10), keeping dedupe-by-selector and concurrent Cloudinary uploads
+- vendored axe-core 4.10.2 as `backend/app/assets/axe.min.js` (553,283 bytes, pinned + SHA-256 recorded, Apache-2.0 notice) with `AXE_SCRIPT_PATH` override, local-first loading and CDN fallback only when the asset is unreadable; `warm_axe_cache()` runs at worker startup
+- added phase timings (`browser_setup`, `goto`, `render_wait`, `page_content`, `parse`, `custom_checks`, `axe`, `merge`, `screenshots`, `session_teardown`) exposed as an optional `timings` field on the scan response; the worker logs one structured `scan_timing` JSON line per scan
+- added a bounded multi-page time budget (`SCAN_MAX_SECONDS`, default 240 s) that fails cleanly between pages instead of running unbounded
+- fixed the raw-HTML fallback path so axe-core actually runs (previously a swallowed `NameError` reduced fallback results to custom-check-only)
+- hardened scan-target validation in `url_utils.py`: reject non-http(s)/credentialed/over-length URLs, optional private/loopback/link-local/reserved blocking via `SCAN_ALLOW_PRIVATE_TARGETS=false`, and re-validate the post-navigation/redirect final URL
+
+### Why
+
+The baseline ranked per-job browser setup/teardown as the dominant fixed cost (~1.7 s/scan), followed by self-imposed render waits, screenshot capture and the axe CDN fetch; the fallback axe defect and SSRF surface were reliability/security gaps found during the same inspection.
+
+### Files changed
+
+- `backend/app/services/page_scanner.py`, `backend/app/services/axe_scanner.py`, `backend/app/scan_worker.py`
+- `backend/app/utils/url_utils.py`, `backend/app/schemas/scan.py`
+- `backend/app/assets/axe.min.js`, `backend/app/assets/README.md` (new)
+- `backend/tests/test_scan_perf_unit.py` (new), `backend/tests/test_scan_worker_unit.py`, `backend/tests/test_page_scanner_unit.py`
+
+### Verification
+
+- scanner-focused pytest tests green; the full backend suite reached 201 tests after the perf workstreams
+- measured production-shape results: single clean 2,783.3 → **850.5 ms (−69.4 %)**, issue-dense + screenshots 4,279.9 → **1,584.7 ms (−63.0 %)**, 5-page crawl delay 0 7,254.4 → **4,188.8 ms (−42.3 %)**, delay 250 8,577.3 → **5,190.2 ms (−39.5 %)**
+- render wait 895.6 → **618.7 ms/page**; screenshot pipeline 1,516.9 → **824.4 ms with 19 → 10 unique captures**; axe cold fetch 294.0 → **0.87 ms**; first scan in a fresh process 3,129.9 → **1,974.3 ms**
+- like-for-like per-call recheck (same harness against baseline commit): clean −30.4 %, issue-dense −17.6 %, crawl delay 0 −16.5 %
+- functional equivalence PASS except the two intended changes: screenshot cap (19 → 10 captures; 22 → 13 issues with an image) and the raw-HTML fallback now reporting the correct axe result set (6 → 22 issues on the dense fixture)
+
+### Next step
+
+Run the official before/after benchmark (perf-harness) and re-check the full backend suite; then move to DB/API optimisations.
+
+## 2026-11-03 - DB/API Performance And Observability: Indexes, Incremental Writes, Lightweight Reads, Metrics, Rate Limiting
+
+### Completed work
+
+- migration `9848b576f075` adds four non-unique composite indexes: `ix_scan_runs_user_id_started_at` (history/crawl memory), `ix_scan_runs_status_started_at` (worker claim), `ix_scan_runs_status_heartbeat_at` (stale recovery) and `ix_scan_issues_scan_run_id_position` (ordered issue loads)
+- rewrote `get_previously_scanned_page_urls_for_domain` to select only `requested_url`, `final_url` and `scanned_page_urls` for the user's complete scans (no issue eager-loading), keeping identical returned-set semantics
+- progress persistence is now append-only: `append_scan_issue_records` inserts only the unpersisted tail of the streamed issue list (with continuing positions and updated summary counts); a retried claim clears partial rows first; the final completion write keeps the authoritative replace
+- saved-scan history list batches issue-page-URL lookups into one column-only query (constant statement count, no N+1)
+- `GET /scans/{scan_id}` gained `include_issues` (default true); `false` returns the same response shape with `issues: []` and skips the issue query for lightweight dashboard polling
+- added env-driven PostgreSQL pool settings (`DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_POOL_RECYCLE`, `DB_POOL_PRE_PING`)
+- added in-process token-bucket rate limiting (`RATE_LIMIT_ENABLED`, `RATE_LIMIT_SCAN_PER_MINUTE` per user, `RATE_LIMIT_AUTH_PER_MINUTE` per client IP) returning HTTP 429 with `Retry-After`; limits are documented as per-process
+- added `GET /metrics` (Prometheus text; counters `scan_requests_total`, `scan_issues_total`, `rate_limited_total`; histogram `scan_duration_seconds`; gauges `scan_queue_depth`, `scan_worker_attempts_total` refreshed from the DB at scrape time; 404 when `METRICS_ENABLED=false`) and structured slow-scan logging above `SCAN_SLOW_LOG_SECONDS` (default 10 s), including metrics hooks on terminal scan transitions
+
+### Why
+
+The baseline showed the crawl-memory lookup blocking a request for ~800 ms and 20,200 ORM rows, history lists issuing 45 statements, and progress publishes performing 3× insert amplification (2,500 row writes for 500 final issues) because each publish deleted and re-inserted the accumulated issue set. The dashboard also refetched full issue payloads every 2 s, and there was no abuse protection or runtime visibility.
+
+### Files changed
+
+- `backend/app/main.py`, `backend/app/db.py`, `backend/app/repositories/scan_repository.py`
+- `backend/app/schemas/history.py`, `backend/app/schemas/scan.py`
+- `backend/app/services/metrics.py` (new), `backend/app/services/rate_limit.py` (new)
+- `backend/alembic/versions/9848b576f075_add_scan_performance_indexes.py`
+- `backend/tests/test_perf_api_unit.py` (new), `backend/tests/test_scan_repository_unit.py`, `backend/tests/test_api_smoke.py`
+
+### Verification
+
+- full backend suite: **201 passed**; migration chain linear with a single head `9848b576f075`
+- crawl-memory lookup **797.52 → 14.88 ms (−98.1 %)**, SQL 2 → 1, ORM rows **20,200 → 0**
+- history list limit 50 **92.42 → 8.17 ms (−91.2 %)**, SQL 45 → 3; limit 10 30.70 → 5.50 ms, 12 → 3
+- progress publish **127.19 → 55.66 ms (−56.2 %)**; issue-row writes **2,500 → 500 (−80 %)**; insert amplification 3.0× → 1.0×; per-publish cost flat (~11 ms) instead of growing to ~37 ms
+- status-only read (`include_issues=false`) measured at **0.37 ms / 1 SQL / 1 ORM row**
+- write paths (complete/save) showed +10–24 % in SQLite (absolute +1–2.4 ms) attributable to the new observability hooks; documented as the only write-path regression candidate rather than hidden
+
+### Next step
+
+Adopt the lightweight polling endpoint in the dashboard, validate the f075 indexes on production PostgreSQL, and move rate limiting/metrics to a shared store if the deployment scales beyond one process.
+
+## 2026-11-03 - Frontend Lightweight Status Polling
+
+### Completed work
+
+- `fetchSavedScan(scanId, token, { includeIssues?: boolean })` now appends `include_issues=false` when requested while keeping the previous call signature working for existing callers
+- the dashboard polling loop uses the lightweight status response (status/queue/summary) every 2 s and fetches the full scan detail only when `summary.total_issues` changes or the scan reaches a terminal state; at most one full fetch is in flight
+- preserved all existing behavior: partial-issue streaming, "N issues found so far" progress text, cancel handling (`ScanCancelledError`, polling stop), terminal notifications, partial-result display, retry/limit messages and the fake progress animation
+- updated the Playwright E2E scan-detail stub so it matches both `/scans/{id}` and `/scans/{id}?include_issues=false` and mirrors the contract (`issues: []` for lightweight polls, issue payload for full fetches)
+
+### Why
+
+A queued/running scan was polling up to 180 times with a full saved-scan payload whose issue list grows with every scanned page, so the dashboard's 2 s poll became O(issues) in payload and serialization. The backend already exposes a status-only read.
+
+### Files changed
+
+- `frontend/src/lib/saved-scans.ts`
+- `frontend/src/hooks/useDashboardScan.ts`
+- `frontend/src/hooks/useDashboardScan.test.tsx`
+- `frontend/e2e/helpers/backend.ts`
+
+### Verification
+
+- `npx tsc --noEmit` clean; `npm test` -> **11 files / 42 tests passed**; Playwright `npx playwright test` -> **8 passed** against the production-build webServer
+- backend status-only read measured at 0.37 ms / 1 SQL / 1 row (versus full detail 5.08 ms / 2 SQL / 101 rows on the 100-issue fixture)
+
+### Next step
+
+Optionally make the poll interval adaptive for very long scans and consider a seeded-backend E2E mode; keep the E2E stub aligned if the fetch options change again.
+
+## 2026-11-03 - Performance Results, Verification, And Documentation Sync
+
+### Completed work
+
+- completed the official before/after measurement on the same machine/harness/fixtures as the baseline, including worker-mode scenarios and a controlled recheck of baseline commit `a2bc609` with the current harness to confirm like-for-like per-call deltas
+- verified functional equivalence across all scenarios: issue counts, per-rule counts, severities and sources match except two intended output changes (screenshot cap and the correctly-running raw-HTML fallback)
+- documented results, caveats and attribution in `performance-results.md`; the Lead/perf-harness analysis docs (`scan-performance-analysis.md`, `performance-baseline.md`) remain their source of truth
+- integrated the performance work into the canonical docs: a new `Performance & Observability` checklist section plus resolved gap entries; architecture updates for browser lifecycle, all new env knobs, vendored axe loading, `include_issues`, `/metrics`, rate limiting, SSRF rules, migration head `9848b576f075`, timing fields, testing counts and remaining follow-ups; README updates for the new env variables, `/metrics`, benchmark commands/docs, migration head and performance headline table
+
+### Why
+
+`docs/README.md` requires tracking, architecture and README updates whenever behavior changes. After the perf workstreams the canonical docs still described the pre-optimization scan path, migration head f074, 130 backend / 41 frontend tests, and an open SSRF question.
+
+### Files changed
+
+- `docs/tracking/feature-checklist.md`
+- `docs/tracking/implementation-log.md`
+- `docs/architecture/system-architecture.md`
+- `README.md`
+
+### Verification
+
+- authoritative numbers from `performance-results.md` §1/§10: single-page clean 2,783.3 → 850.5 ms (−69.4 %); issue-dense + screenshots 4,279.9 → 1,584.7 ms (−63.0 %); 5-page crawl delay 0 7,254.4 → 4,188.8 ms (−42.3 %); delay 250 8,577.3 → 5,190.2 ms (−39.5 %)
+- crawl-memory 797.5 → 14.9 ms / 20,200 → 0 ORM rows; history limit 50 92.4 → 8.2 ms / 45 → 3 SQL; progress publish 2,500 → 500 row writes; status-only poll 0.37 ms / 1 SQL / 1 row; axe cold fetch 294.0 → 0.87 ms; functional equivalence PASS with the two documented changes
+- current suites: **201 backend pytest tests** (collection re-checked), **42 frontend Vitest tests**, **8 Playwright E2E tests**; migration `9848b576f075` single head
+- docs cross-checked against code at the current working tree (`a2bc609` + uncommitted perf changes); `git status` for this entry shows only the checklist, this log, the architecture document and the root README
+
+
+
+## 2026-11-16 - Codebase responsibility refactor
+
+**What:** Grouped backend endpoints under `app/api/`, scanner internals under `services/scanning/`, and scan history, queue and issue persistence in focused repositories. Shared the worker/background queue callbacks. Split frontend saved-scan types/API/mapping into `lib/saved-scans/` and extracted polling, progress and Issues state. Updated callers, test patches, benchmark hooks and current documentation.
+
+**Why:** Make feature ownership and execution flow easy to find while retaining the existing frameworks, public contracts, transactions, UI and behavior. Historical entries above retain the paths that existed at their dates. Current paths and extension rules are in [code organization](../architecture/code-organization.md).
+
+**How verified:** Backend: 234 tests passed. Frontend: 132 tests passed. TypeScript and production build passed. Chromium E2E: 16 passed. Real local scanner checks exercised rendered JavaScript, forced HTML fallback with axe/screenshots and a five-page rendered crawl. Full OpenAPI comparison was identical across 27 documented paths; 137 moved Python functions/classes matched their original syntax trees; 52 backend modules had no local import cycle. Independent review found no actionable regression. The axe checksum test now ignores checkout line-ending conversion while retaining its original expected content hash.
+
+**Limits:** No live PostgreSQL/worker deployment, migration, production OAuth, external AI or Cloudinary integration was exercised. Existing functional/security audit findings remain open. Environment files were not opened; build/E2E used synthetic settings and intercepted environment-file reads, and Vitest disabled environment-file loading. Temporary verification files were removed. No commit, push or deployment. See [verification details](../audits/refactoring-changelog.md).

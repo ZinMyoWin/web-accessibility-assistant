@@ -34,6 +34,23 @@ def _auth_headers(token: str = "test-token"):
     return {"Authorization": f"Bearer {token}"}
 
 
+def _fake_preferences():
+    """Preference stub used by /scan/page tests (fake DB sessions cannot query)."""
+    return SimpleNamespace(
+        default_scan_mode="single",
+        default_page_limit=5,
+        crawl_depth=3,
+        request_delay_ms=250,
+        page_timeout_ms=15000,
+        ignored_url_patterns=["/logout", "/admin", "*.pdf"],
+        stay_within_domain=True,
+        respect_robots_txt=True,
+        skip_previously_scanned_pages=True,
+        wcag_standard="wcag2aa",
+        include_best_practices=True,
+    )
+
+
 def test_health_endpoint():
     client = TestClient(app)
     response = client.get("/health")
@@ -71,26 +88,26 @@ def test_auth_signup_login_me_and_logout(monkeypatch):
         sessions_by_token[token_jti] = user
         return SimpleNamespace(user_id=user.id)
 
-    monkeypatch.setattr("app.main.get_user_by_email", lambda _db, email: users_by_email.get(email))
-    monkeypatch.setattr("app.main.create_user", fake_create_user)
-    monkeypatch.setattr("app.main.create_user_session", fake_create_user_session)
+    monkeypatch.setattr("app.api.auth.get_user_by_email", lambda _db, email: users_by_email.get(email))
+    monkeypatch.setattr("app.api.auth.create_user", fake_create_user)
+    monkeypatch.setattr("app.api.auth.create_user_session", fake_create_user_session)
     monkeypatch.setattr(
-        "app.main.create_session_token",
+        "app.api.auth.create_session_token",
         lambda _user_id: (
             f"token-{len(sessions_by_token) + 1}",
             f"token-{len(sessions_by_token) + 1}",
             datetime.now(UTC),
         ),
     )
-    monkeypatch.setattr("app.main.hash_password", lambda password: f"hashed:{password}")
-    monkeypatch.setattr("app.main.verify_password", lambda password, password_hash: password_hash == f"hashed:{password}")
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, token: sessions_by_token.get(token))
+    monkeypatch.setattr("app.api.auth.hash_password", lambda password: f"hashed:{password}")
+    monkeypatch.setattr("app.api.auth.verify_password", lambda password, password_hash: password_hash == f"hashed:{password}")
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, token: sessions_by_token.get(token))
 
     def fake_revoke_user_session(_db, token):
         sessions_by_token.pop(token, None)
         return True
 
-    monkeypatch.setattr("app.main.revoke_user_session", fake_revoke_user_session)
+    monkeypatch.setattr("app.api.auth.revoke_user_session", fake_revoke_user_session)
 
     client = TestClient(app)
     signup_response = client.post(
@@ -129,17 +146,139 @@ def test_auth_signup_login_me_and_logout(monkeypatch):
     app.dependency_overrides.clear()
 
 
+def test_auth_google_requires_secret_and_mints_token(monkeypatch):
+    app.dependency_overrides[get_db_session] = lambda: _fake_db()
+    monkeypatch.setenv("OAUTH_PROXY_SECRET", "shared-secret")
+
+    user = SimpleNamespace(
+        id=uuid4(),
+        name="Jane Google",
+        email="jane@example.com",
+        created_at=datetime.now(UTC),
+    )
+    monkeypatch.setattr(
+        "app.api.auth.get_or_create_oauth_user",
+        lambda _db, *, name, email: user,
+    )
+    monkeypatch.setattr(
+        "app.api.auth.create_session_token",
+        lambda _user_id: ("google-token", "google-jti", datetime.now(UTC)),
+    )
+    monkeypatch.setattr(
+        "app.api.auth.create_user_session",
+        lambda _db, *, user, token_jti, expires_at: SimpleNamespace(user_id=user.id),
+    )
+
+    client = TestClient(app)
+    payload = {
+        "email": "jane@example.com",
+        "name": "Jane Google",
+        "google_sub": "google-123",
+    }
+
+    missing_secret = client.post("/auth/google", json=payload)
+    wrong_secret = client.post(
+        "/auth/google", json=payload, headers={"X-OAuth-Proxy-Secret": "nope"}
+    )
+    ok = client.post(
+        "/auth/google",
+        json=payload,
+        headers={"X-OAuth-Proxy-Secret": "shared-secret"},
+    )
+
+    assert missing_secret.status_code == 401
+    assert wrong_secret.status_code == 401
+    assert ok.status_code == 200
+    assert ok.json()["token"] == "google-token"
+    assert ok.json()["user"]["email"] == "jane@example.com"
+    app.dependency_overrides.clear()
+
+
+def test_auth_forgot_and_reset_password(monkeypatch, capsys):
+    app.dependency_overrides[get_db_session] = lambda: _fake_db()
+    monkeypatch.delenv("PASSWORD_RESET_LOG_LINKS", raising=False)
+
+    user = SimpleNamespace(
+        id=uuid4(),
+        name="Reset User",
+        email="reset@example.com",
+        password_hash="hashed:old",
+        created_at=datetime.now(UTC),
+    )
+    created_tokens: list[str] = []
+    invalidated_users: list[str] = []
+    monkeypatch.setattr(
+        "app.api.auth.get_user_by_email",
+        lambda _db, email: user if email == "reset@example.com" else None,
+    )
+    monkeypatch.setattr(
+        "app.api.auth.generate_reset_token",
+        lambda: ("raw-token", "hashed-token", datetime.now(UTC)),
+    )
+
+    def fake_create_reset_token(_db, *, user, token_hash, expires_at):
+        created_tokens.append(token_hash)
+        return SimpleNamespace(user=user)
+
+    monkeypatch.setattr("app.api.auth.create_password_reset_token", fake_create_reset_token)
+    monkeypatch.setattr("app.api.auth.hash_session_token", lambda token: f"hashed:{token}")
+    monkeypatch.setattr("app.api.auth.hash_password", lambda password: f"hashed:{password}")
+    monkeypatch.setattr(
+        "app.api.auth.invalidate_unused_password_reset_tokens",
+        lambda _db, *, user: invalidated_users.append(user.email) or 1,
+    )
+
+    reset_record = SimpleNamespace(user=user)
+    monkeypatch.setattr(
+        "app.api.auth.get_valid_reset_token",
+        lambda _db, token_hash: reset_record
+        if token_hash == "hashed:valid-token"
+        else None,
+    )
+
+    def fake_update_password(_db, *, user, password_hash):
+        user.password_hash = password_hash
+        return user
+
+    monkeypatch.setattr("app.api.auth.update_user_password", fake_update_password)
+
+    client = TestClient(app)
+
+    known = client.post("/auth/forgot-password", json={"email": "reset@example.com"})
+    unknown = client.post("/auth/forgot-password", json={"email": "ghost@example.com"})
+    bad_reset = client.post(
+        "/auth/reset-password",
+        json={"token": "wrong-token", "password": "newpassword1"},
+    )
+    good_reset = client.post(
+        "/auth/reset-password",
+        json={"token": "valid-token", "password": "newpassword1"},
+    )
+
+    # Both responses are identical so registered emails cannot be probed.
+    assert known.status_code == 200
+    assert unknown.status_code == 200
+    assert known.json() == unknown.json()
+    assert created_tokens == ["hashed-token"]
+    assert invalidated_users == ["reset@example.com", "reset@example.com"]
+    assert "[password-reset]" not in capsys.readouterr().out
+    assert bad_reset.status_code == 400
+    assert good_reset.status_code == 200
+    assert user.password_hash == "hashed:newpassword1"
+    app.dependency_overrides.clear()
+
+
 def test_delete_scans_endpoint(monkeypatch):
     app.dependency_overrides[get_db_session] = lambda: _fake_db()
     current_user = _auth_user()
     captured: dict[str, object] = {}
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, _token: current_user)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, _token: current_user)
 
     def fake_clear_saved_scans(_db, user_id):
         captured["user_id"] = user_id
         return 2
 
-    monkeypatch.setattr("app.main.clear_saved_scans", fake_clear_saved_scans)
+    monkeypatch.setattr("app.api.scans.clear_saved_scans", fake_clear_saved_scans)
 
     client = TestClient(app)
     response = client.delete("/scans", headers=_auth_headers())
@@ -154,7 +293,7 @@ def test_reset_preferences_endpoint(monkeypatch):
     app.dependency_overrides[get_db_session] = lambda: _fake_db()
     current_user = _auth_user()
     captured: dict[str, object] = {}
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, _token: current_user)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, _token: current_user)
 
     def fake_reset_preferences(_db, user_id):
         captured["user_id"] = user_id
@@ -188,7 +327,7 @@ def test_reset_preferences_endpoint(monkeypatch):
             encrypted_api_key=None,
         )
 
-    monkeypatch.setattr("app.main.reset_preferences", fake_reset_preferences)
+    monkeypatch.setattr("app.api.preferences.reset_preferences", fake_reset_preferences)
 
     client = TestClient(app)
     response = client.post("/preferences/reset", headers=_auth_headers())
@@ -207,15 +346,15 @@ def test_repair_suggestion_groups_endpoint_is_scoped_to_current_user(monkeypatch
     scan_id = uuid4()
     current_user = _auth_user()
     captured: dict[str, object] = {}
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, _token: current_user)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, _token: current_user)
 
     def fake_get_saved_scan(_db, received_scan_id, user_id):
         captured["scan_lookup"] = (received_scan_id, user_id)
         return SimpleNamespace(id=received_scan_id, user_id=user_id)
 
-    monkeypatch.setattr("app.main.get_saved_scan", fake_get_saved_scan)
+    monkeypatch.setattr("app.api.repairs.get_saved_scan", fake_get_saved_scan)
     monkeypatch.setattr(
-        "app.main.list_repair_suggestion_groups",
+        "app.api.repairs.list_repair_suggestion_groups",
         lambda _db, _scan_run: [
             RepairSuggestionGroupResponse(
                 group_key="group-1",
@@ -250,16 +389,16 @@ def test_repair_suggestion_generate_endpoint_reuses_saved_suggestion(monkeypatch
     current_user = _auth_user()
     existing_suggestion = SimpleNamespace(id=uuid4())
     captured: dict[str, object] = {}
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, _token: current_user)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, _token: current_user)
     monkeypatch.setattr(
-        "app.main.get_saved_scan",
+        "app.api.repairs.get_saved_scan",
         lambda _db, received_scan_id, user_id: SimpleNamespace(
             id=received_scan_id,
             user_id=user_id,
         ),
     )
     monkeypatch.setattr(
-        "app.main.get_repair_suggestion_group",
+        "app.api.repairs.get_repair_suggestion_group",
         lambda _scan_run, group_key: SimpleNamespace(group_key=group_key),
     )
 
@@ -267,9 +406,9 @@ def test_repair_suggestion_generate_endpoint_reuses_saved_suggestion(monkeypatch
         captured["existing_lookup"] = (scan_run_id, user_id, group_key)
         return existing_suggestion
 
-    monkeypatch.setattr("app.main.get_existing_suggestion", fake_get_existing_suggestion)
+    monkeypatch.setattr("app.api.repairs.get_existing_suggestion", fake_get_existing_suggestion)
     monkeypatch.setattr(
-        "app.main.to_repair_suggestion_response",
+        "app.api.repairs.to_repair_suggestion_response",
         lambda _suggestion: RepairSuggestionResponse(
             id=str(existing_suggestion.id),
             group_key="group-1",
@@ -287,7 +426,7 @@ def test_repair_suggestion_generate_endpoint_reuses_saved_suggestion(monkeypatch
         ),
     )
     monkeypatch.setattr(
-        "app.main.generate_grouped_repair_suggestion",
+        "app.api.repairs.generate_grouped_repair_suggestion",
         lambda **_kwargs: (_ for _ in ()).throw(AssertionError("AI call should be cached")),
     )
 
@@ -310,7 +449,11 @@ def test_scan_page_multi_mode_endpoint(monkeypatch):
     captured: dict[str, object] = {}
     scan_id = uuid4()
     current_user = _auth_user()
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, _token: current_user)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, _token: current_user)
+    monkeypatch.setattr(
+        "app.api.scans.get_preferences",
+        lambda _db, _user_id: _fake_preferences(),
+    )
 
     def fake_scan_page(url, options, queue_control=None):
         captured["url"] = url
@@ -353,12 +496,13 @@ def test_scan_page_multi_mode_endpoint(monkeypatch):
         captured["pages_scanned"] = result.pages_scanned
         return SimpleNamespace(id=completed_scan_id)
 
-    monkeypatch.setattr("app.main.scan_page", fake_scan_page)
-    monkeypatch.setattr("app.main.create_scan_job", fake_create_scan_job)
-    monkeypatch.setattr("app.main.complete_running_scan", fake_complete_running_scan)
-    monkeypatch.setattr("app.main.get_session_factory", lambda: _fake_db)
+    monkeypatch.setattr("app.services.scan_jobs.scan_page", fake_scan_page)
+    monkeypatch.setattr("app.api.scans.create_scan_job", fake_create_scan_job)
+    monkeypatch.setattr("app.services.scan_jobs.complete_running_scan", fake_complete_running_scan)
+    monkeypatch.setattr("app.services.scan_jobs.is_scan_cancel_requested", lambda _db, _scan_id: False)
+    monkeypatch.setattr("app.services.scan_jobs.get_session_factory", lambda: _fake_db)
     monkeypatch.setattr(
-        "app.main.get_previously_scanned_page_urls_for_domain",
+        "app.api.scans.get_previously_scanned_page_urls_for_domain",
         lambda _db, _user_id, _url: {"https://example.com/about"},
     )
 
@@ -413,7 +557,7 @@ def test_scan_page_multi_mode_can_enqueue_for_worker(monkeypatch):
     scan_id = uuid4()
     captured: dict[str, object] = {}
     current_user = _auth_user()
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, _token: current_user)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, _token: current_user)
 
     def fake_create_scan_job(
         _db,
@@ -433,9 +577,13 @@ def test_scan_page_multi_mode_can_enqueue_for_worker(monkeypatch):
         return SimpleNamespace(id=scan_id)
 
     monkeypatch.setenv("SCAN_EXECUTION_MODE", "worker")
-    monkeypatch.setattr("app.main.create_scan_job", fake_create_scan_job)
+    monkeypatch.setattr("app.api.scans.create_scan_job", fake_create_scan_job)
     monkeypatch.setattr(
-        "app.main.get_previously_scanned_page_urls_for_domain",
+        "app.api.scans.get_preferences",
+        lambda _db, _user_id: _fake_preferences(),
+    )
+    monkeypatch.setattr(
+        "app.api.scans.get_previously_scanned_page_urls_for_domain",
         lambda _db, _user_id, _url: set(),
     )
 
@@ -465,7 +613,7 @@ def test_scan_page_single_mode_can_enqueue_for_worker(monkeypatch):
     scan_id = uuid4()
     captured: dict[str, object] = {}
     current_user = _auth_user()
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, _token: current_user)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, _token: current_user)
 
     def fake_create_scan_job(
         _db,
@@ -490,8 +638,12 @@ def test_scan_page_single_mode_can_enqueue_for_worker(monkeypatch):
         raise AssertionError("single-page scans should be queued in worker mode")
 
     monkeypatch.setenv("SCAN_EXECUTION_MODE", "worker")
-    monkeypatch.setattr("app.main.create_scan_job", fake_create_scan_job)
-    monkeypatch.setattr("app.main.scan_page", fail_scan_page)
+    monkeypatch.setattr("app.api.scans.create_scan_job", fake_create_scan_job)
+    monkeypatch.setattr("app.api.scans.scan_page", fail_scan_page)
+    monkeypatch.setattr(
+        "app.api.scans.get_preferences",
+        lambda _db, _user_id: _fake_preferences(),
+    )
 
     client = TestClient(app)
     response = client.post(
@@ -523,7 +675,7 @@ def test_scan_queue_control_endpoints(monkeypatch):
     scan_id = uuid4()
     captured: dict[str, object] = {}
     current_user = _auth_user()
-    monkeypatch.setattr("app.main.get_user_for_token", lambda _db, _token: current_user)
+    monkeypatch.setattr("app.api.dependencies.get_user_for_token", lambda _db, _token: current_user)
 
     def fake_to_saved_scan_response(scan_run):
         return {
@@ -569,9 +721,9 @@ def test_scan_queue_control_endpoints(monkeypatch):
             excluded_page_urls=[],
         )
 
-    monkeypatch.setattr("app.main.remove_queued_scan_page", fake_remove)
-    monkeypatch.setattr("app.main.prioritize_queued_scan_page", fake_prioritize)
-    monkeypatch.setattr("app.main.to_saved_scan_response", fake_to_saved_scan_response)
+    monkeypatch.setattr("app.api.scans.remove_queued_scan_page", fake_remove)
+    monkeypatch.setattr("app.api.scans.prioritize_queued_scan_page", fake_prioritize)
+    monkeypatch.setattr("app.api.scans.to_saved_scan_response", fake_to_saved_scan_response)
 
     client = TestClient(app)
     remove_response = client.post(
@@ -597,7 +749,7 @@ def test_scan_queue_control_endpoints(monkeypatch):
 def test_multi_page_scan_skips_previously_scanned_internal_pages(monkeypatch):
     scanned_urls: list[str] = []
 
-    def fake_scan_one_page(url, options, *, run_browser_analysis, capture_screenshots):
+    def fake_scan_one_page(url, options, *, run_browser_analysis, capture_screenshots, browser_session=None):
         scanned_urls.append(url)
         links = [{"href": "/about"}, {"href": "/contact"}] if len(scanned_urls) == 1 else []
         return PageScanResult(
@@ -630,7 +782,7 @@ def test_multi_page_scan_skips_previously_scanned_internal_pages(monkeypatch):
 def test_multi_page_scan_can_include_previously_scanned_pages_when_disabled(monkeypatch):
     scanned_urls: list[str] = []
 
-    def fake_scan_one_page(url, options, *, run_browser_analysis, capture_screenshots):
+    def fake_scan_one_page(url, options, *, run_browser_analysis, capture_screenshots, browser_session=None):
         scanned_urls.append(url)
         links = [{"href": "/about"}, {"href": "/contact"}] if len(scanned_urls) == 1 else []
         return PageScanResult(
@@ -672,7 +824,7 @@ def test_multi_page_scan_honors_queue_control_remove_and_priority(monkeypatch):
     scanned_urls: list[str] = []
     published_queues: list[list[str]] = []
 
-    def fake_scan_one_page(url, options, *, run_browser_analysis, capture_screenshots):
+    def fake_scan_one_page(url, options, *, run_browser_analysis, capture_screenshots, browser_session=None):
         scanned_urls.append(url)
         links = (
             [{"href": "/about"}, {"href": "/contact"}, {"href": "/pricing"}]
@@ -720,7 +872,7 @@ def test_multi_page_scan_honors_queue_control_remove_and_priority(monkeypatch):
 def test_multi_page_scan_always_scans_submitted_start_url(monkeypatch):
     scanned_urls: list[str] = []
 
-    def fake_scan_one_page(url, options, *, run_browser_analysis, capture_screenshots):
+    def fake_scan_one_page(url, options, *, run_browser_analysis, capture_screenshots, browser_session=None):
         scanned_urls.append(url)
         return PageScanResult(
             final_url=url,
@@ -750,9 +902,10 @@ def test_multi_page_scan_always_scans_submitted_start_url(monkeypatch):
 
 
 def test_multi_page_scan_can_run_browser_analysis_for_each_page(monkeypatch):
+    monkeypatch.setenv("SCAN_PAGE_CONCURRENCY", "1")
     browser_flags: list[bool] = []
 
-    def fake_scan_one_page(url, options, *, run_browser_analysis, capture_screenshots):
+    def fake_scan_one_page(url, options, *, run_browser_analysis, capture_screenshots, browser_session=None):
         browser_flags.append(run_browser_analysis)
         links = [{"href": "/about"}] if len(browser_flags) == 1 else []
         return PageScanResult(
@@ -762,6 +915,7 @@ def test_multi_page_scan_can_run_browser_analysis_for_each_page(monkeypatch):
         )
 
     monkeypatch.setattr(page_scanner, "_scan_one_page", fake_scan_one_page)
+    monkeypatch.setattr(page_scanner, "_open_page", lambda *_args, **_kwargs: None)
 
     page_scanner.scan_page(
         "https://example.com",
@@ -778,7 +932,7 @@ def test_multi_page_scan_can_run_browser_analysis_for_each_page(monkeypatch):
 
 
 def test_single_page_scan_prefers_rendered_dom_for_full_analysis(monkeypatch):
-    def fake_rendered_page(url, options, *, capture_screenshots):
+    def fake_rendered_page(url, options, *, capture_screenshots, browser_session=None):
         return PageScanResult(
             final_url="https://example.com/app",
             page_data=ParsedPageData(
