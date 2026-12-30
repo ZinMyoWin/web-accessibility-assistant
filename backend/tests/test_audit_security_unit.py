@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 import importlib
 
 from cryptography.fernet import Fernet
@@ -13,7 +14,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import get_db_session
 from app.main import app
-from app.models.auth import PasswordResetToken, User, UserSession
+from app.models.auth import EmailVerificationToken, PasswordResetToken, User, UserSession
 from app.models.scan import ScanIssueRecord, ScanRun
 from app.repositories import auth_repository
 from app.services import auth_service, rate_limit
@@ -29,7 +30,7 @@ def db():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    for model in (User, UserSession, PasswordResetToken):
+    for model in (User, UserSession, PasswordResetToken, EmailVerificationToken):
         model.__table__.create(engine)
     session = sessionmaker(bind=engine)()
     yield session
@@ -51,6 +52,7 @@ def _create_user(db) -> User:
         name="Test User",
         email="user@example.com",
         password_hash=auth_service.hash_password("password123"),
+        email_verified_at=datetime.now(UTC),
     )
 
 

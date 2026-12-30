@@ -21,6 +21,7 @@ PASSWORD_ITERATIONS = 260_000
 JWT_ALGORITHM = "HS256"
 JWT_TTL_DAYS = 7
 PASSWORD_RESET_TTL_HOURS = 1
+EMAIL_VERIFICATION_TTL_HOURS = 24
 
 
 def hash_password(password: str) -> str:
@@ -58,8 +59,17 @@ def generate_reset_token() -> tuple[str, str, datetime]:
     Returns the raw token (emailed to the user), its sha256 hash (persisted),
     and the expiry timestamp.
     """
+    return _generate_link_token(PASSWORD_RESET_TTL_HOURS)
+
+
+def generate_email_verification_token() -> tuple[str, str, datetime]:
+    """Create a token for the "confirm your email" link, in the same form."""
+    return _generate_link_token(EMAIL_VERIFICATION_TTL_HOURS)
+
+
+def _generate_link_token(ttl_hours: int) -> tuple[str, str, datetime]:
     raw_token = secrets.token_urlsafe(32)
-    expires_at = datetime.now(UTC) + timedelta(hours=PASSWORD_RESET_TTL_HOURS)
+    expires_at = datetime.now(UTC) + timedelta(hours=ttl_hours)
     return raw_token, hash_session_token(raw_token), expires_at
 
 

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from app.models.auth import PasswordResetToken, User, UserSession
+from app.models.auth import EmailVerificationToken, PasswordResetToken, User, UserSession
+from app.models.mcp import McpAccountLink
+from app.models.preferences import AppPreferences
 from app.schemas.auth import UserResponse
 from app.services.auth_service import (
     decode_session_token,
@@ -24,8 +26,14 @@ def create_user(
     name: str,
     email: str,
     password_hash: str,
+    email_verified_at: datetime | None = None,
 ) -> User:
-    user = User(name=name, email=email.lower(), password_hash=password_hash)
+    user = User(
+        name=name,
+        email=email.lower(),
+        password_hash=password_hash,
+        email_verified_at=email_verified_at,
+    )
     session.add(user)
     session.commit()
     session.refresh(user)
@@ -38,26 +46,101 @@ def get_or_create_oauth_user(
     name: str,
     email: str,
 ) -> User:
-    """Return the existing account for ``email`` or create a passwordless one.
+    """Return the account for an email address that Google has already checked.
 
-    Google sign-in is keyed on the verified email. If a credentials account
-    already exists for the email it is reused (account linking); otherwise a new
-    account is created with an unusable password hash so it cannot be used for
-    credentials login until the user sets a password via the reset flow.
+    * No account yet: create one that is confirmed. It has no usable password
+      until the user sets one through "Forgot password".
+    * Confirmed account: both sign-ins belong to the same person, so use it.
+    * Unconfirmed account: somebody else may have made it, so the Google user
+      takes it over and the earlier login stops working.
     """
     existing = get_user_by_email(session, email)
-    if existing is not None:
-        return existing
+    if existing is None:
+        return create_user(
+            session,
+            name=name,
+            email=email,
+            password_hash=unusable_password_hash(),
+            email_verified_at=datetime.now(UTC),
+        )
+    if existing.email_verified_at is None:
+        existing.name = name
+        claim_unconfirmed_account(
+            session, user=existing, password_hash=unusable_password_hash()
+        )
+    return existing
 
-    user = User(
-        name=name,
-        email=email.lower(),
-        password_hash=unusable_password_hash(),
+
+def claim_unconfirmed_account(session: Session, *, user: User, password_hash: str) -> None:
+    """Give an unconfirmed account to the person who proved to own its email.
+
+    The person who made the account may be somebody else. Every way back in is
+    removed: the password, open logins, unused links and the ChatGPT link. The
+    saved AI key and notification address could be theirs too. Scans stay.
+    """
+    session.execute(delete(McpAccountLink).where(McpAccountLink.user_id == user.id))
+    session.execute(
+        update(AppPreferences)
+        .where(AppPreferences.user_id == user.id)
+        .values(encrypted_api_key=None, email_address=None)
     )
-    session.add(user)
+    invalidate_unused_password_reset_tokens(session, user=user)
+    update_user_password(session, user=user, password_hash=password_hash)
+    # Last on purpose. If the server stops halfway, the account stays
+    # unconfirmed and the old password never works on a confirmed one.
+    mark_email_verified(session, user=user)
+
+
+def mark_email_verified(session: Session, *, user: User) -> None:
+    """Remember that the address is confirmed. Its links are not needed anymore."""
+    user.email_verified_at = datetime.now(UTC)
+    session.execute(
+        delete(EmailVerificationToken).where(EmailVerificationToken.user_id == user.id)
+    )
     session.commit()
-    session.refresh(user)
-    return user
+
+
+def create_email_verification_token(
+    session: Session,
+    *,
+    user: User,
+    token_hash: str,
+    expires_at: datetime,
+) -> None:
+    session.add(
+        EmailVerificationToken(user_id=user.id, token_hash=token_hash, expires_at=expires_at)
+    )
+    session.commit()
+
+
+def get_valid_email_verification_token(
+    session: Session, token_hash: str
+) -> EmailVerificationToken | None:
+    return session.scalar(
+        select(EmailVerificationToken)
+        .options(joinedload(EmailVerificationToken.user))
+        .where(
+            EmailVerificationToken.token_hash == token_hash,
+            EmailVerificationToken.expires_at > datetime.now(UTC),
+        )
+    )
+
+
+def count_recent_links(
+    session: Session,
+    model: type[EmailVerificationToken] | type[PasswordResetToken],
+    *,
+    user: User,
+) -> int:
+    """Count the links of one kind that were made for the user in the last hour."""
+    return session.scalar(
+        select(func.count())
+        .select_from(model)
+        .where(
+            model.user_id == user.id,
+            model.created_at > datetime.now(UTC) - timedelta(hours=1),
+        )
+    ) or 0
 
 
 def update_user_password(session: Session, *, user: User, password_hash: str) -> User:

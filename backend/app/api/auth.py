@@ -3,18 +3,24 @@
 from __future__ import annotations
 
 import os
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.db import get_db_session
+from app.models.auth import EmailVerificationToken, PasswordResetToken, User
 from app.repositories.auth_repository import (
+    claim_unconfirmed_account,
+    count_recent_links,
+    create_email_verification_token,
     create_password_reset_token,
     create_user,
     create_user_session,
     get_or_create_oauth_user,
     get_user_by_email,
+    get_valid_email_verification_token,
     get_valid_reset_token,
     invalidate_unused_password_reset_tokens,
+    mark_email_verified,
     revoke_user_session,
     to_user_response,
     update_user_password,
@@ -28,19 +34,18 @@ from app.schemas.auth import (
     ResetPasswordRequest,
     SignupRequest,
     UserResponse,
+    VerifyEmailRequest,
 )
 from app.services.auth_service import (
     create_session_token,
+    generate_email_verification_token,
     generate_reset_token,
     hash_password,
     hash_session_token,
     unusable_password_hash,
     verify_password,
 )
-from app.services import rate_limit
-from app.config import (
-    get_password_reset_link_logging_enabled,
-)
+from app.services import email_service, rate_limit
 from app.api.dependencies import (
     _client_ip,
     _enforce_rate_limit,
@@ -55,8 +60,44 @@ router = APIRouter()
 # well hides whether an account exists.
 _UNKNOWN_USER_PASSWORD_HASH = unusable_password_hash()
 
+_EMAIL_NOT_AVAILABLE = (
+    "We cannot send emails right now, and we need one to confirm your address. "
+    "Please try again later."
+)
 
-@router.post("/auth/signup", response_model=AuthResponse)
+
+def _start_session(db: Session, user: User) -> AuthResponse:
+    token, token_jti, expires_at = create_session_token(user.id)
+    create_user_session(db, user=user, token_jti=token_jti, expires_at=expires_at)
+    return AuthResponse(token=token, user=to_user_response(user))
+
+
+def _send_confirmation_link(db: Session, user: User) -> None:
+    """Email a new confirmation link.
+
+    Older links keep working, because emails can arrive late or out of order.
+    After five links in an hour no more are sent, so nobody can fill the inbox
+    of a stranger. The user can still open one of those five.
+    """
+    if count_recent_links(db, EmailVerificationToken, user=user) >= email_service.MAX_EMAILS_PER_HOUR:
+        return
+    raw_token, token_hash, expires_at = generate_email_verification_token()
+    create_email_verification_token(db, user=user, token_hash=token_hash, expires_at=expires_at)
+    try:
+        email_service.send_confirmation_email(user.email, raw_token)
+    except email_service.EmailNotSentError as exc:
+        raise HTTPException(status_code=503, detail=_EMAIL_NOT_AVAILABLE) from exc
+
+
+def _send_reset_link(to: str, raw_token: str) -> None:
+    try:
+        email_service.send_password_reset_email(to, raw_token)
+    except email_service.EmailNotSentError:
+        # Already in the server log. The visitor has their answer by now.
+        pass
+
+
+@router.post("/auth/signup", response_model=MessageResponse)
 def signup(
     request: SignupRequest,
     http_request: Request,
@@ -67,8 +108,14 @@ def signup(
         scope=rate_limit.AUTH_SCOPE,
         identity=_client_ip(http_request),
     )
+    # Check first. Otherwise we would save an account that nobody can confirm.
+    if not email_service.can_send_email():
+        raise HTTPException(status_code=503, detail=_EMAIL_NOT_AVAILABLE)
     if get_user_by_email(db, request.email):
-        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+        raise HTTPException(
+            status_code=409,
+            detail='An account with this email already exists. Log in, or use "Forgot password?".',
+        )
 
     user = create_user(
         db,
@@ -76,9 +123,39 @@ def signup(
         email=request.email,
         password_hash=hash_password(request.password),
     )
-    token, token_jti, expires_at = create_session_token(user.id)
-    create_user_session(db, user=user, token_jti=token_jti, expires_at=expires_at)
-    return AuthResponse(token=token, user=to_user_response(user))
+    _send_confirmation_link(db, user)
+    return MessageResponse(
+        message="We sent you an email. Open the link in it to finish your account."
+    )
+
+
+@router.post("/auth/verify-email", response_model=AuthResponse)
+def verify_email(
+    request: VerifyEmailRequest,
+    http_request: Request,
+    db: Session = Depends(get_db_session),
+):
+    """Confirm an email address and log in.
+
+    It needs two things from the same person: the link shows that they can read
+    the inbox, and the password shows that they made the account. A click alone
+    is not enough. Otherwise a stranger could sign up with your address and wait
+    until you click.
+    """
+    _enforce_rate_limit(
+        http_request,
+        scope=rate_limit.AUTH_SCOPE,
+        identity=_client_ip(http_request),
+    )
+    link = get_valid_email_verification_token(db, hash_session_token(request.token))
+    if link is None:
+        raise HTTPException(status_code=400, detail="This link is invalid or has expired.")
+    user = link.user
+    if not verify_password(request.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="The password is not correct.")
+
+    mark_email_verified(db, user=user)
+    return _start_session(db, user)
 
 
 @router.post("/auth/login", response_model=AuthResponse)
@@ -96,10 +173,13 @@ def login(
     password_hash = user.password_hash if user else _UNKNOWN_USER_PASSWORD_HASH
     if not verify_password(request.password, password_hash) or user is None:
         raise HTTPException(status_code=401, detail="Invalid email or password.")
-
-    token, token_jti, expires_at = create_session_token(user.id)
-    create_user_session(db, user=user, token_jti=token_jti, expires_at=expires_at)
-    return AuthResponse(token=token, user=to_user_response(user))
+    if user.email_verified_at is None:
+        _send_confirmation_link(db, user)
+        raise HTTPException(
+            status_code=403,
+            detail="Confirm your email address first. Open the link that we emailed to you.",
+        )
+    return _start_session(db, user)
 
 
 @router.get("/auth/me", response_model=UserResponse)
@@ -144,25 +224,21 @@ def google_auth(
         raise HTTPException(status_code=401, detail="Invalid OAuth proxy secret.")
 
     user = get_or_create_oauth_user(db, name=request.name, email=request.email)
-    token, token_jti, expires_at = create_session_token(user.id)
-    create_user_session(db, user=user, token_jti=token_jti, expires_at=expires_at)
-    return AuthResponse(token=token, user=to_user_response(user))
+    return _start_session(db, user)
 
 
 @router.post("/auth/forgot-password", response_model=MessageResponse)
 def forgot_password(
     request: ForgotPasswordRequest,
     http_request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db_session),
 ):
-    """Begin the password-reset flow.
+    """Email a link to set a new password.
 
-    Always responds with the same message so callers cannot probe which emails
-    are registered. When the email exists a single-use reset token is created.
-
-    NOTE (scaffold): delivering the reset link by email is not wired up yet.
-    Set PASSWORD_RESET_LOG_LINKS=true in local development only to log the link
-    and exercise the flow end to end.
+    The answer is always the same, so nobody can find out which addresses have
+    an account. The email is sent after the answer, because waiting for the
+    email service would show it too.
     """
     _enforce_rate_limit(
         http_request,
@@ -173,7 +249,11 @@ def forgot_password(
         "If an account exists for that email, a reset link has been sent."
     )
     user = get_user_by_email(db, request.email)
-    if user is None:
+    if (
+        user is None
+        or count_recent_links(db, PasswordResetToken, user=user)
+        >= email_service.MAX_EMAILS_PER_HOUR
+    ):
         return MessageResponse(message=generic_message)
 
     raw_token, token_hash, expires_at = generate_reset_token()
@@ -182,12 +262,7 @@ def forgot_password(
         db, user=user, token_hash=token_hash, expires_at=expires_at
     )
 
-    if get_password_reset_link_logging_enabled():
-        frontend_base_url = os.getenv("FRONTEND_BASE_URL", "http://localhost:3000")
-        reset_link = f"{frontend_base_url}/reset-password?token={raw_token}"
-        # TODO: replace local-only console logging with transactional email.
-        print(f"[password-reset] reset link for {user.email}: {reset_link}")
-
+    background_tasks.add_task(_send_reset_link, user.email, raw_token)
     return MessageResponse(message=generic_message)
 
 
@@ -197,7 +272,10 @@ def reset_password(
     http_request: Request,
     db: Session = Depends(get_db_session),
 ):
-    """Set a new password and sign the user out on every device."""
+    """Set a new password and sign the user out on every device.
+
+    This also confirms the address, because the link was in the user's inbox.
+    """
     _enforce_rate_limit(
         http_request,
         scope=rate_limit.AUTH_SCOPE,
@@ -210,10 +288,12 @@ def reset_password(
             detail="This reset link is invalid or has expired.",
         )
 
-    update_user_password(
-        db,
-        user=reset_token.user,
-        password_hash=hash_password(request.password),
-    )
-    invalidate_unused_password_reset_tokens(db, user=reset_token.user)
+    user = reset_token.user
+    password_hash = hash_password(request.password)
+    if user.email_verified_at is None:
+        # Only the owner of the inbox could open this link.
+        claim_unconfirmed_account(db, user=user, password_hash=password_hash)
+    else:
+        update_user_password(db, user=user, password_hash=password_hash)
+        invalidate_unused_password_reset_tokens(db, user=user)
     return MessageResponse(message="Your password has been updated. You can now log in.")
