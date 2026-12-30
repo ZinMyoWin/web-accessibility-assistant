@@ -123,7 +123,10 @@ SCAN_EXECUTION_MODE=worker
 SCAN_WORKER_STALE_AFTER_SECONDS=300
 AUTH_JWT_SECRET=replace-with-a-long-random-backend-secret
 FRONTEND_BASE_URL=http://localhost:3000
-PASSWORD_RESET_LOG_LINKS=false
+EMAIL_DELIVERY=log
+BREVO_API_KEY=
+EMAIL_FROM_ADDRESS=
+EMAIL_FROM_NAME=AccessAudit
 CLOUDINARY_URL=
 CLOUDINARY_SCREENSHOT_FOLDER=accessaudit/issue-screenshots
 CLOUDINARY_SCREENSHOT_FALLBACK=
@@ -174,7 +177,7 @@ Common mistakes:
 - `NEXT_PUBLIC_API_BASE_URL` is browser-facing. In local Docker it should be `http://localhost:8000`.
 - Keep `AUTH_SECRET` and `AUTH_JWT_SECRET` stable across restarts or sessions will break.
 - Set a real `ENCRYPTION_KEY` outside local development. Without it, saved AI provider keys are encrypted with a key that is public in this repository, and the API log shows a warning. Create one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
-- Keep `PASSWORD_RESET_LOG_LINKS=false` except for local password-reset testing. It prints reset links to backend logs.
+- Set `EMAIL_DELIVERY`. New accounts must confirm their email address, so without this setting nobody can sign up. `log` prints the email in the API window and sends nothing, which is right for your own computer. Real servers use `brevo`. See the [account email guide](docs/guides/account-emails.md).
 - Set `SCAN_ALLOW_PRIVATE_TARGETS=false` in production. On your own computer, private addresses are allowed so that you can scan pages on `127.0.0.1`. On known hosting services, such as Render, they are blocked unless you set `true`.
 - Strict URL validation is not a complete network boundary: redirects and browser subrequests can reach a private address before the final URL check. Apply network egress restrictions and review the [security audit](docs/audits/code-quality-report.md).
 - Run Alembic migrations after pulling schema changes.
@@ -303,7 +306,8 @@ Routes are implemented in `backend/app/api/`. See the [code organization guide](
 - `GET /metrics`: Prometheus text metrics (counters/histogram/gauges; 404 when `METRICS_ENABLED=false`)
 - `POST /auth/signup`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`: account/session flow
 - `POST /auth/google`: env-gated Google profile exchange from the trusted Next.js server
-- `POST /auth/forgot-password`, `POST /auth/reset-password`: single-use reset-token scaffold
+- `POST /auth/verify-email`: confirm an email address with the emailed link and the password, and log in
+- `POST /auth/forgot-password`, `POST /auth/reset-password`: email a single-use reset link, and set a new password with it
 - `POST /scan/page`: create a scan or queued crawl; all fields other than `url` are optional and inherit saved Preferences (`mode`, page limits, crawl depth, delays, URL filters, WCAG standard, best practices), while explicit fields override them
 - `GET /scans`, `GET /scans/{scan_id}`: saved scan list/detail for the current user; `GET /scans/{scan_id}?include_issues=false` returns the same shape with an empty `issues` list for lightweight status polling
 - `POST /scans/{scan_id}/cancel`: cancel a queued scan or request that a running scan stop between pages; already-finished scans return 409
@@ -325,7 +329,7 @@ SQLAlchemy models live in `backend/app/models/`.
 - `AppPreferences` in `backend/app/models/preferences.py`
 - `RepairSuggestion` in `backend/app/models/repair_suggestion.py`
 
-Migrations live in `backend/alembic/versions/`. The current working tree has head `9848b576f076` for MCP account links and rate limits; a revision file does not establish that a database has applied it. Review the [migration guide](docs/architecture/database-migrations.md) and confirm the target database before applying migrations:
+Migrations live in `backend/alembic/versions/`. The current working tree has head `9848b576f077` for confirmed email addresses; a revision file does not establish that a database has applied it. Review the [migration guide](docs/architecture/database-migrations.md) and confirm the target database before applying migrations:
 
 ```powershell
 cd "D:\Lithan\UOR\Final Year Project\web-accessibility-assistant\backend"
@@ -390,7 +394,7 @@ The wins come from worker-level browser reuse, tuned render waits, a screenshot 
 
 - Worker scans: `SCAN_EXECUTION_MODE`, `backend/app/scan_worker.py`, and queue fields in `ScanRun` must agree.
 - Auth split: Auth.js manages browser sessions, but FastAPI validates backend bearer tokens and persisted `UserSession` rows.
-- Password reset: email delivery is not implemented; local reset-link logging is guarded by `PASSWORD_RESET_LOG_LINKS`.
+- Account emails: sign-up, confirmation and password reset stop working when `EMAIL_DELIVERY` or the Brevo settings are wrong. The API says so in its log at start.
 - Screenshots: Cloudinary is preferred in production so PostgreSQL does not store large inline data URLs.
 - Crawl memory: repeat multi-page scans may skip previously scanned internal URLs; reports must show scanned and skipped pages clearly.
 - AI suggestions: provider keys are encrypted before persistence and must never be exposed in API responses.

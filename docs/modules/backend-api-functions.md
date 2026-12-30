@@ -32,11 +32,15 @@ The request shapes are defined in [auth.py](../../backend/app/schemas/auth.py). 
 
 ### `POST /auth/signup` — `signup`
 
-Accepts name, email and password. The schema normalizes name/email and checks lengths and a basic email pattern. The handler applies the IP-based auth limit, checks for an existing email (409 when found), hashes the password, creates the user, creates a session token and session row, and returns `{token, user}`. These repository writes commit separately. Concurrent signups can race between the duplicate check and database insert; the handler does not explicitly convert that later database error into 409.
+Accepts name, email and password. The handler applies the auth limit, answers 503 when no email can be sent, and 409 when the address already has an account. Otherwise it saves an **unconfirmed** account, emails a link and returns `{message}`. It does not log in. If Brevo refuses the email after the account was saved, the answer is 503; the user can log in later to get a new link. Two sign-ups at the same moment can race between the check and the insert; the unique email in the database stops the second one.
+
+### `POST /auth/verify-email` — `verify_email`
+
+Accepts `{token, password}` and returns `{token, user}` like a login. An unknown, used or expired link gives 400, a wrong password 401. Both parts are needed: the link proves that you can read the inbox, the password proves that you made the account. A wrong password does not use the link up.
 
 ### `POST /auth/login` — `login`
 
-Accepts email and password, normalizes the email and applies the IP limit. It looks up the user and verifies the password; either an unknown user or an incorrect password returns 401. On success it creates and stores a session and returns `{token, user}`.
+Accepts email and password, normalizes the email and applies the auth limit. An unknown user or a wrong password returns 401. With the right password, an unconfirmed account gets a new link by email and the answer is 403. A confirmed account gets a session and `{token, user}`.
 
 ### `GET /auth/me` and `POST /auth/logout`
 
@@ -44,13 +48,13 @@ Accepts email and password, normalizes the email and applies the IP limit. It lo
 
 ### `POST /auth/google` — `google_auth`
 
-Accepts a trusted frontend-forwarded profile containing email, name and `google_sub`, plus the `X-OAuth-Proxy-Secret` header. Missing server configuration returns 503 and an absent/mismatched shared secret returns 401. It looks up or creates an account by normalized email, creates a backend session and returns `{token, user}`. The route relies on the frontend's completed OAuth verification; it does not itself verify a Google token or use `google_sub` to identify the account.
+Accepts a trusted frontend-forwarded profile containing email, name and `google_sub`, plus the `X-OAuth-Proxy-Secret` header. Missing server configuration returns 503 and an absent/mismatched shared secret returns 401. A new account is confirmed at once, because Google checked the address. A confirmed account is reused. An unconfirmed one is [taken over safely](../guides/account-emails.md#continue-with-google). Then it creates a session and returns `{token, user}`. The route relies on the frontend's completed OAuth verification; it does not itself verify a Google token or use `google_sub` to identify the account.
 
 ### `POST /auth/forgot-password` and `/auth/reset-password`
 
-`forgot_password` accepts email and applies the IP limit. It returns the same generic message for known and unknown addresses. For a known user it creates a random reset token, invalidates existing unused tokens and stores the new hash. Email delivery is **not implemented**; optional link logging exists for local testing only, despite the response's sent-link wording.
+`forgot_password` accepts email and applies the auth limit. The answer is the same for known and unknown addresses. For a known user it stores the hash of a new token, makes older unused ones invalid, and emails the link **after** the answer has been sent. Waiting for Brevo would make the answer slower only for real accounts, and that would give them away. One address gets at most 5 links an hour.
 
-`reset_password` accepts a token and a new password, hashes the token and finds an unused, unexpired record. Missing/invalid/expired records produce 400. It stores a new password hash and invalidates unused tokens, then returns a message. The password change and token invalidation are separate commits, and existing sessions are not revoked here; concurrent or interrupted resets need separate investigation and testing. See [password-reset details](backend-data-and-services.md#password-reset-what-actually-happens).
+`reset_password` accepts a token and a new password, hashes the token and finds an unused, unexpired record. Missing/invalid/expired records produce 400. It stores the new password hash, ends all sessions and makes unused reset links invalid. For an unconfirmed account it does the same safe takeover as Google sign-in and confirms the address. These steps are separate commits. See [password-reset details](backend-data-and-services.md#password-reset-what-actually-happens).
 
 ## Scan submission and background helpers
 
@@ -68,7 +72,7 @@ In worker mode, `create_scan_job` stores a `queued` job and the handler returns 
 
 `_build_queue_control(db, scan_id)` returns callbacks that publish progress with `update_scan_progress`, retrieve queue/exclusions with `get_scan_queue_state`, and read cancellation with `is_scan_cancel_requested`. `get_scan_execution_mode()` recognizes `worker` and falls back to `background` for other values. `serialize_scan_options(options)` converts tuples/sets to JSON-compatible lists for the job row, sorting previous URLs. The worker reconstructs these options separately; the documented zero-delay discrepancy is in [the worker reference](backend-scan-functions.md).
 
-`get_password_reset_link_logging_enabled()` returns true only for configured true-like strings and controls local reset-link printing. It does not send email.
+Account emails are sent by [email_service.py](../../backend/app/services/email_service.py). The setting `EMAIL_DELIVERY` chooses between sending, printing and neither; see the [account email guide](../guides/account-emails.md).
 
 ## Scan history and queue routes
 

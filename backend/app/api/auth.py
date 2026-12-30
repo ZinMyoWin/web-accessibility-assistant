@@ -82,11 +82,12 @@ def _send_confirmation_link(db: Session, user: User) -> None:
     if count_recent_links(db, EmailVerificationToken, user=user) >= email_service.MAX_EMAILS_PER_HOUR:
         return
     raw_token, token_hash, expires_at = generate_email_verification_token()
-    create_email_verification_token(db, user=user, token_hash=token_hash, expires_at=expires_at)
     try:
         email_service.send_confirmation_email(user.email, raw_token)
     except email_service.EmailNotSentError as exc:
         raise HTTPException(status_code=503, detail=_EMAIL_NOT_AVAILABLE) from exc
+    # Saved after sending, so an email that failed does not count for the limit.
+    create_email_verification_token(db, user=user, token_hash=token_hash, expires_at=expires_at)
 
 
 def _send_reset_link(to: str, raw_token: str) -> None:

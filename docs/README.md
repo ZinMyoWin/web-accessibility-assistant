@@ -21,6 +21,7 @@ This folder contains deeper project documentation. Start with the root `README.m
 - [Audit findings](audits/code-quality-report.md): source-based risks and recommended follow-up.
 - [Audit progress and coverage](PROGRESS.md): completed evidence, remaining work and validation limits.
 - [Refactoring decisions](audits/refactoring-changelog.md): changes made and decisions deferred.
+- [Account emails](guides/account-emails.md): why addresses are confirmed, the local mode that sends nothing, and the Brevo setup.
 - [MCP integration](guides/mcp-integration.md): optional authenticated remote AI
   access, tool inventory, OAuth/account linking, deployment, and client setup.
 - [MCP production runbook](guides/mcp-production-runbook.md) covers the hosted Auth0

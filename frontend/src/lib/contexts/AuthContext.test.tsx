@@ -32,10 +32,21 @@ describe("AuthContext", () => {
     ["CredentialsSignin", /Invalid email or password/],
     ["rate_limited", /Too many attempts/],
     ["unavailable", /server is not available/],
+    ["email_unconfirmed", /Confirm your email first/],
   ])("explains the login problem %s", async (error, message) => {
     vi.mocked(signIn).mockResolvedValue({ ok: false, error, status: 401, url: null } as never)
     render(<AuthProvider><Reader /></AuthProvider>)
 
     await expect(auth.signIn("user@example.com", "password123")).rejects.toThrow(message)
+  })
+
+  it.each([
+    ["CredentialsSignin", /password is not correct/],
+    ["link_invalid", /link does not work anymore/],
+  ])("explains the confirmation problem %s", async (error, message) => {
+    vi.mocked(signIn).mockResolvedValue({ ok: false, error, status: 401, url: null } as never)
+    render(<AuthProvider><Reader /></AuthProvider>)
+
+    await expect(auth.confirmEmail("link-token", "password123")).rejects.toThrow(message)
   })
 })

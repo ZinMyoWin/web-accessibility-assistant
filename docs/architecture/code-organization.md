@@ -39,7 +39,7 @@ The router filenames are the starting point for finding an endpoint. Registering
 
 | Router | Existing URLs |
 | --- | --- |
-| `api/auth.py` | `/auth/signup`, `/auth/login`, `/auth/me`, `/auth/logout`, `/auth/google`, `/auth/forgot-password`, `/auth/reset-password` |
+| `api/auth.py` | `/auth/signup`, `/auth/verify-email`, `/auth/login`, `/auth/me`, `/auth/logout`, `/auth/google`, `/auth/forgot-password`, `/auth/reset-password` |
 | `api/scans.py` | `/scan/page`, `/scans`, `/scans/{scan_id}`, `/scans/{scan_id}/cancel`, `/scans/{scan_id}/queue/remove`, `/scans/{scan_id}/queue/prioritize` |
 | `api/repairs.py` | `/scans/{scan_id}/repair-suggestion-groups`, its `/{group_key}/generate` endpoint, and `/scans/{scan_id}/repair-suggestion-bundle` |
 | `api/preferences.py` | `/preferences`, `/preferences/reset` |

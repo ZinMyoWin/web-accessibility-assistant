@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation"
 import { useState, type FormEvent } from "react"
 import { AuthAlert } from "@/components/auth/AuthAlert"
 import { AuthShell } from "@/components/auth/AuthShell"
+import { CheckEmailNotice } from "@/components/auth/CheckEmailNotice"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { signup } from "@/lib/auth"
 import { useAuth } from "@/lib/contexts/AuthContext"
 
 type AuthCardProps = {
@@ -15,13 +17,14 @@ type AuthCardProps = {
 
 export function AuthCard({ mode }: AuthCardProps) {
   const router = useRouter()
-  const { signIn, signUp } = useAuth()
+  const { signIn } = useAuth()
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState("")
   const [success, setSuccess] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [emailSent, setEmailSent] = useState(false)
 
   const isSignup = mode === "signup"
 
@@ -36,15 +39,12 @@ export function AuthCard({ mode }: AuthCardProps) {
     setSuccess("")
     try {
       if (isSignup) {
-        await signUp(name, email, password)
-      } else {
-        await signIn(email, password)
+        await signup({ name, email, password })
+        setEmailSent(true)
+        return
       }
-      setSuccess(
-        isSignup
-          ? "Account created successfully. Opening your dashboard..."
-          : "Login successful. Opening your dashboard..."
-      )
+      await signIn(email, password)
+      setSuccess("Login successful. Opening your dashboard...")
       window.setTimeout(() => {
         router.replace("/dashboard")
       }, 900)
@@ -57,6 +57,14 @@ export function AuthCard({ mode }: AuthCardProps) {
     } finally {
       setIsSubmitting(false)
     }
+  }
+
+  if (emailSent) {
+    return (
+      <AuthShell>
+        <CheckEmailNotice email={email} />
+      </AuthShell>
+    )
   }
 
   return (

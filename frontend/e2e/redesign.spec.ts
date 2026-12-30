@@ -22,7 +22,7 @@ async function mockWorkspace(page: Page) {
   await page.route(/\/scans\/scan-redesign$/, route => route.fulfill({ json: savedScan }))
 }
 
-const publicRoutes = ["/", "/about", "/login", "/register", "/forgot-password", "/reset-password", "/signup"]
+const publicRoutes = ["/", "/about", "/login", "/register", "/forgot-password", "/reset-password", "/verify-email", "/signup"]
 const workspaceRoutes = ["/dashboard", "/issues", "/scan-history", "/reports", "/preferences"]
 
 async function checkAccessibility(page: Page) {

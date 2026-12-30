@@ -1,5 +1,17 @@
 # Implementation Log
 
+## 2026-12-30 - Account emails and confirmed addresses
+
+This solves the two email problems that the audit left open. The full story, with examples and setup steps, is in the [account email guide](../guides/account-emails.md).
+
+- **Reset links are emailed.** Before, the link was created but nobody received it.
+- **New accounts confirm their address.** Sign-up sends a link. The page behind it also asks for the password, so an accidental click cannot confirm a stranger's account.
+- **Old accounts confirm at their next password login.** Nothing is deleted.
+- **Google sign-in is safe.** On an unconfirmed account, the Google user keeps the scans, and every way back in for the person who made it is removed.
+- **Safe local mode.** `EMAIL_DELIVERY=log` prints the email and sends nothing. On a hosting service this mode is refused, because working links would end up in the log.
+
+New settings: `EMAIL_DELIVERY`, `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME`. `PASSWORD_RESET_LOG_LINKS` is removed; use `EMAIL_DELIVERY=log`. New migration: `9848b576f077`. Set the email settings **before** you deploy, because sign-up stops without them.
+
 ## 2026-12-30 - Full project audit and fixes
 
 The whole project was checked, and every problem was written down in the [audit report](../audits/2026-12-30-full-project-audit.md) with its cause, its fix and the results. In short:

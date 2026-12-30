@@ -13,6 +13,7 @@ Many existing tests are unit tests with a fake browser, fake network/provider re
 | File | What it exercises and useful boundaries |
 | --- | --- |
 | [test_api_smoke.py](../../backend/tests/test_api_smoke.py) | FastAPI route behavior for health, auth, scans, queue controls and repairs, plus scanner flows with fakes. Several tests override the database dependency and monkeypatch auth/repository/scanner calls, so they are not full persistence or external-provider tests. |
+| [test_account_emails.py](../../backend/tests/test_account_emails.py) | Every rule for sign-up confirmation, reset links and the safe takeover through Google, with a real SQLite database and a fake Brevo. No email leaves the computer. |
 | [test_auth_unit.py](../../backend/tests/test_auth_unit.py) | Password and token helpers, session lookup/revocation and reset-token behavior using real repository functions and synthetic SQLite rows. |
 | [test_bundle_and_cancel_api.py](../../backend/tests/test_bundle_and_cancel_api.py) | Repair bundle formats, ownership/auth checks and queued/running/terminal cancellation responses through `TestClient` with SQLite; the fixture replaces token lookup with a test user. |
 | [test_mcp_api.py](../../backend/tests/test_mcp_api.py) | Signed assertions, linking/unlinking, authorization, bounded scan/issue data and rate limits, including concurrent test sessions. Uses temporary file-backed SQLite and test identities; it is not a live OAuth or MCP client connection. |
@@ -32,7 +33,7 @@ Many existing tests are unit tests with a fake browser, fake network/provider re
 
 `_session()` helpers in the auth and scan repository tests create new in-memory SQLite engines and selected tables. This exercises real SQLAlchemy repository operations, but is not a migration upgrade against an existing PostgreSQL database. The bundle/cancellation API fixture uses `StaticPool` and `check_same_thread=False` so its in-memory database is visible to FastAPI's test thread, and overrides token lookup. The MCP `api` fixture instead creates a temporary SQLite file, constructs test users/sessions and signed assertions, overrides the FastAPI database dependency, then clears overrides and disposes its engine.
 
-`test_perf_api_unit.py` has a helper that can use shared in-memory SQLite and creates tables from model metadata. Its migration test checks the current f076 head and f075 ancestry, and separately exercises f075 index operations on SQLite. This is not equivalent to upgrading a production database from every older revision. Several API tests use `monkeypatch` to replace services or database access; follow those replacements to know what is actually tested.
+`test_perf_api_unit.py` has a helper that can use shared in-memory SQLite and creates tables from model metadata. Its migration test checks the current f077 head and f075 ancestry, and separately exercises f075 index operations on SQLite. This is not equivalent to upgrading a production database from every older revision. Several API tests use `monkeypatch` to replace services or database access; follow those replacements to know what is actually tested.
 
 ## Benchmark scripts: important side effects
 

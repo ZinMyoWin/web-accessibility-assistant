@@ -393,6 +393,16 @@ def test_sign_up_says_when_the_email_could_not_be_sent(client, brevo):
     assert _confirm(client, brevo.newest_token()).status_code == 200
 
 
+def test_emails_that_failed_do_not_count_for_the_limit(client, brevo):
+    brevo.status = 500
+    _sign_up(client)
+    assert {_log_in(client).status_code for _ in range(6)} == {503}
+
+    brevo.status = 201
+    assert _log_in(client).status_code == 403
+    assert _confirm(client, brevo.newest_token()).status_code == 200
+
+
 def test_brevo_that_cannot_be_reached_is_handled(client, brevo, monkeypatch):
     def fail(*_args, **_kwargs):
         raise httpx.ConnectTimeout("slow")

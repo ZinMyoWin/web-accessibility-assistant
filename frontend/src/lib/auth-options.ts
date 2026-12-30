@@ -17,10 +17,9 @@ const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET
 
 type Credentials = {
-  name?: string
   email?: string
   password?: string
-  mode?: string
+  verificationToken?: string
   remember?: string
 }
 
@@ -90,40 +89,33 @@ const providers: AuthOptions["providers"] = [
   CredentialsProvider({
     name: "Email and password",
     credentials: {
-      name: { label: "Name", type: "text" },
       email: { label: "Email", type: "email" },
       password: { label: "Password", type: "password" },
-      mode: { label: "Mode", type: "text" },
+      // Only sent by the page behind the "confirm your email" link.
+      verificationToken: { label: "Confirmation link", type: "text" },
       remember: { label: "Remember", type: "text" },
     },
     async authorize(rawCredentials, request) {
       const credentials = rawCredentials as Credentials | undefined
       const email = credentials?.email?.trim().toLowerCase()
       const password = credentials?.password ?? ""
-      const mode = credentials?.mode === "signup" ? "signup" : "login"
+      const token = credentials?.verificationToken
 
-      if (!email || !password) {
+      if (!password || (!email && !token)) {
         return null
       }
 
-      const response = await fetch(`${AUTH_API_BASE_URL}/auth/${mode}`, {
+      const response = await fetch(`${AUTH_API_BASE_URL}/auth/${token ? "verify-email" : "login"}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...visitorHeaders(request?.headers) },
-        body: JSON.stringify(
-          mode === "signup"
-            ? {
-                name: credentials?.name?.trim() ?? "",
-                email,
-                password,
-              }
-            : { email, password }
-        ),
+        body: JSON.stringify(token ? { token, password } : { email, password }),
       }).catch(() => {
         throw authError("unavailable")
       })
 
       if (response.status === 429) throw authError("rate_limited")
-      if (response.status === 409) throw authError("email_taken")
+      if (response.status === 403) throw authError("email_unconfirmed")
+      if (token && [400, 422].includes(response.status)) throw authError("link_invalid")
       if (response.status >= 500) throw authError("unavailable")
       if (!response.ok) {
         return null

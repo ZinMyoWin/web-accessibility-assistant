@@ -46,6 +46,7 @@ for the scope and evidence of the December 5, 2026 production check.
 - [x] Repair suggestion patch-bundle export endpoint `GET /scans/{scan_id}/repair-suggestion-bundle`
 - [x] Scan cancel endpoint `POST /scans/{scan_id}/cancel`
 - [x] User sign-up endpoint `POST /auth/signup`
+- [x] Email confirmation endpoint `POST /auth/verify-email`
 - [x] User login endpoint `POST /auth/login`
 - [x] Google profile exchange endpoint `POST /auth/google`
 - [x] Forgot-password endpoint `POST /auth/forgot-password`
@@ -55,6 +56,7 @@ for the scope and evidence of the December 5, 2026 production check.
 - [x] Password hashing for stored user records
 - [x] Persisted user session tokens
 - [x] Single-use password reset tokens with older-link invalidation
+- [x] Safe takeover of an unconfirmed account by Google sign-in or a password reset
 - [x] Authenticated-user ownership for scan records
 - [x] Authenticated-user ownership for preferences
 - [x] Saved preferences applied as scan defaults for single, background, and worker paths
@@ -280,6 +282,7 @@ for the scope and evidence of the December 5, 2026 production check.
 - [x] Make dashboard scanning poll a lightweight status payload instead of full issue lists
 - [x] Add performance indexes, connection pooling, rate limiting, and metrics/slow-scan observability
 - [x] Full project audit and fixes ([report](../audits/2026-12-30-full-project-audit.md))
-- [ ] Send password-reset emails (needs an email service)
-- [ ] Confirm the email address at sign-up, so that nobody can register with another person's email
+- [x] Send password-reset emails ([guide](../guides/account-emails.md))
+- [x] Confirm the email address at sign-up, so that nobody can register with another person's email
+- [ ] Test real Brevo emails on the live servers
 - [ ] Dark theme, more densities, sitemap scans, Anthropic provider and automatic suggestions (shown as "Coming soon")
