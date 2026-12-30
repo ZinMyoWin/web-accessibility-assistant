@@ -292,6 +292,89 @@ def test_a_failed_reset_email_looks_the_same_from_outside(client, brevo, db, cap
     assert "token=" not in caplog.text and "test-key" not in caplog.text
 
 
+def test_failed_reset_emails_do_not_count_and_do_not_end_a_working_link(client, brevo, db):
+    _old_account(db)
+    _forgot(client)
+    first_token = brevo.newest_token()
+    brevo.status = 500
+    for _ in range(6):
+        _forgot(client)
+
+    brevo.status = 201
+    emails_before = len(brevo.requests)
+    _forgot(client)
+
+    assert len(brevo.requests) == emails_before + 1
+    second_token = brevo.newest_token()
+    # The second email arrived, so only now is the first link over.
+    assert _reset(client, first_token).status_code == 400
+    assert _reset(client, second_token).status_code == 200
+
+
+def test_the_older_link_works_while_newer_emails_fail(client, brevo, db):
+    _old_account(db)
+    _forgot(client)
+    token_that_arrived = brevo.newest_token()
+    brevo.status = 500
+    _forgot(client)
+    token_that_failed = brevo.newest_token()
+
+    assert _reset(client, token_that_failed).status_code == 400
+    assert _reset(client, token_that_arrived).status_code == 200
+
+
+def test_reset_requests_that_arrive_during_sending_count_for_the_limit(client, brevo, db, monkeypatch):
+    """Sending can take seconds. Each email here triggers the next request."""
+    _old_account(db)
+
+    def send_and_ask_again(url, **kwargs):
+        response = brevo.post(url, **kwargs)
+        if len(brevo.requests) < 8:
+            _forgot(client)
+        return response
+
+    monkeypatch.setattr(email_service.httpx, "post", send_and_ask_again)
+    _forgot(client)
+
+    assert len(brevo.requests) == email_service.MAX_EMAILS_PER_HOUR
+    assert _reset(client, brevo.newest_token()).status_code == 200
+
+
+def test_using_a_link_ends_one_that_is_still_being_sent(client, brevo, db, monkeypatch):
+    _old_account(db)
+    _forgot(client)
+    first_token = brevo.newest_token()
+
+    def reset_during_sending(url, **kwargs):
+        assert _reset(client, first_token).status_code == 200
+        return brevo.post(url, **kwargs)
+
+    monkeypatch.setattr(email_service.httpx, "post", reset_during_sending)
+    _forgot(client)
+
+    assert _reset(client, brevo.newest_token()).status_code == 400
+
+
+# --- Limit per visitor -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("path, form", [
+    ("signup", {"name": "Anna", "email": EMAIL, "password": PASSWORD}),
+    ("forgot-password", {"email": EMAIL}),
+    ("reset-password", {"token": "guess-guess-guess", "password": PASSWORD}),
+])
+def test_one_visitor_does_not_use_up_the_limit_of_another(client, brevo, monkeypatch, path, form):
+    monkeypatch.setenv("RATE_LIMIT_AUTH_PER_MINUTE", "1")
+
+    def send(visitor):
+        headers = {"X-OAuth-Proxy-Secret": PROXY_SECRET, "X-Client-IP": visitor}
+        return client.post(f"/auth/{path}", json=form, headers=headers).status_code
+
+    assert send("203.0.113.1") != 429
+    assert send("203.0.113.1") == 429
+    assert send("203.0.113.2") != 429
+
+
 # --- Google ----------------------------------------------------------------------
 
 
@@ -369,9 +452,21 @@ def test_wrong_settings_stop_sign_up_and_are_reported(client, brevo, db, monkeyp
     assert "EMAIL_DELIVERY" in caplog.text or any(name in caplog.text for name in settings)
     assert _sign_up(client).status_code == 503
     assert db.scalar(select(User)) is None
-    assert _forgot(client).status_code == 200
     assert brevo.requests == []
     assert "token=" not in capsys.readouterr().out
+
+
+def test_forgot_password_says_when_no_email_can_be_sent(client, brevo, db, monkeypatch):
+    _old_account(db)
+    monkeypatch.setenv("EMAIL_DELIVERY", "off")
+
+    known, unknown = _forgot(client), _forgot(client, "ghost@example.com")
+
+    assert known.status_code == 503
+    assert "cannot send emails" in known.json()["detail"]
+    # The same answer for every address, so it does not show who has an account.
+    assert (known.status_code, known.json()) == (unknown.status_code, unknown.json())
+    assert db.scalar(select(PasswordResetToken)) is None
 
 
 def test_the_website_address_can_come_from_frontend_url(client, brevo, monkeypatch):

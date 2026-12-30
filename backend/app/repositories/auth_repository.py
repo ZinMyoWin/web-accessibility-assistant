@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+import uuid
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
@@ -173,8 +175,62 @@ def create_password_reset_token(
     )
     session.add(reset_token)
     session.commit()
-    session.refresh(reset_token)
     return reset_token
+
+
+@dataclass(frozen=True)
+class ReservedResetLink:
+    """A saved reset link whose email is still on its way."""
+
+    id: uuid.UUID
+    older_ids: list[uuid.UUID]
+
+
+def reserve_password_reset_link(
+    session: Session,
+    *,
+    user_id: uuid.UUID,
+    token_hash: str,
+    expires_at: datetime,
+    max_per_hour: int,
+) -> ReservedResetLink | None:
+    """Save a new link before its email is sent, or return None at the limit.
+
+    Saving first makes many requests at the same moment count each other. After
+    sending, call ``keep_reset_link`` or ``drop_reset_link``.
+    """
+    # The lock lets requests for one user count one after the other.
+    user = session.get(User, user_id, with_for_update=True)
+    if user is None or count_recent_links(session, PasswordResetToken, user=user) >= max_per_hour:
+        return None
+    older_ids = list(
+        session.scalars(
+            select(PasswordResetToken.id).where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.used_at.is_(None),
+            )
+        )
+    )
+    link = create_password_reset_token(
+        session, user=user, token_hash=token_hash, expires_at=expires_at
+    )
+    return ReservedResetLink(id=link.id, older_ids=older_ids)
+
+
+def keep_reset_link(session: Session, link: ReservedResetLink) -> None:
+    """The email was sent, so the links from before it are not needed anymore."""
+    session.execute(
+        update(PasswordResetToken)
+        .where(PasswordResetToken.id.in_(link.older_ids), PasswordResetToken.used_at.is_(None))
+        .values(used_at=datetime.now(UTC))
+    )
+    session.commit()
+
+
+def drop_reset_link(session: Session, link: ReservedResetLink) -> None:
+    """The email was not sent. The link must not count, and older ones stay."""
+    session.execute(delete(PasswordResetToken).where(PasswordResetToken.id == link.id))
+    session.commit()
 
 
 def invalidate_unused_password_reset_tokens(

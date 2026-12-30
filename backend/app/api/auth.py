@@ -3,24 +3,29 @@
 from __future__ import annotations
 
 import os
+from uuid import UUID
+
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
+from sqlalchemy import Connection, Engine
 from sqlalchemy.orm import Session
 
 from app.db import get_db_session
-from app.models.auth import EmailVerificationToken, PasswordResetToken, User
+from app.models.auth import EmailVerificationToken, User
 from app.repositories.auth_repository import (
     claim_unconfirmed_account,
     count_recent_links,
     create_email_verification_token,
-    create_password_reset_token,
     create_user,
     create_user_session,
+    drop_reset_link,
     get_or_create_oauth_user,
     get_user_by_email,
     get_valid_email_verification_token,
     get_valid_reset_token,
     invalidate_unused_password_reset_tokens,
+    keep_reset_link,
     mark_email_verified,
+    reserve_password_reset_link,
     revoke_user_session,
     to_user_response,
     update_user_password,
@@ -64,6 +69,10 @@ _EMAIL_NOT_AVAILABLE = (
     "We cannot send emails right now, and we need one to confirm your address. "
     "Please try again later."
 )
+_RESET_NOT_AVAILABLE = (
+    "We cannot send emails right now, so you cannot get a reset link. "
+    "Please try again later."
+)
 
 
 def _start_session(db: Session, user: User) -> AuthResponse:
@@ -90,12 +99,31 @@ def _send_confirmation_link(db: Session, user: User) -> None:
     create_email_verification_token(db, user=user, token_hash=token_hash, expires_at=expires_at)
 
 
-def _send_reset_link(to: str, raw_token: str) -> None:
+def _send_reset_link(database: Engine | Connection, user_id: UUID, email: str) -> None:
+    """Save a reset link, email it, then settle what that means for older links.
+
+    This runs after the answer. Sending can take seconds, so no database
+    connection is held meanwhile. Otherwise slow emails could use them all up.
+    """
+    raw_token, token_hash, expires_at = generate_reset_token()
+    with Session(database) as db:
+        link = reserve_password_reset_link(
+            db,
+            user_id=user_id,
+            token_hash=token_hash,
+            expires_at=expires_at,
+            max_per_hour=email_service.MAX_EMAILS_PER_HOUR,
+        )
+    if link is None:
+        return
     try:
-        email_service.send_password_reset_email(to, raw_token)
+        email_service.send_password_reset_email(email, raw_token)
+        settle = keep_reset_link
     except email_service.EmailNotSentError:
         # Already in the server log. The visitor has their answer by now.
-        pass
+        settle = drop_reset_link
+    with Session(database) as db:
+        settle(db, link)
 
 
 @router.post("/auth/signup", response_model=MessageResponse)
@@ -237,34 +265,26 @@ def forgot_password(
 ):
     """Email a link to set a new password.
 
-    The answer is always the same, so nobody can find out which addresses have
-    an account. The email is sent after the answer, because waiting for the
-    email service would show it too.
+    The answer is the same for every address, so nobody can find out which ones
+    have an account. The link is made and emailed after the answer, because the
+    extra waiting time would show it too.
     """
     _enforce_rate_limit(
         http_request,
         scope=rate_limit.AUTH_SCOPE,
         identity=_client_ip(http_request),
     )
-    generic_message = (
-        "If an account exists for that email, a reset link has been sent."
-    )
+    # Only looks at the settings, before the account, so it is equal for everybody.
+    if not email_service.can_send_email():
+        raise HTTPException(status_code=503, detail=_RESET_NOT_AVAILABLE)
+
     user = get_user_by_email(db, request.email)
-    if (
-        user is None
-        or count_recent_links(db, PasswordResetToken, user=user)
-        >= email_service.MAX_EMAILS_PER_HOUR
-    ):
-        return MessageResponse(message=generic_message)
-
-    raw_token, token_hash, expires_at = generate_reset_token()
-    invalidate_unused_password_reset_tokens(db, user=user)
-    create_password_reset_token(
-        db, user=user, token_hash=token_hash, expires_at=expires_at
+    if user is not None:
+        background_tasks.add_task(_send_reset_link, db.get_bind(), user.id, user.email)
+    db.commit()  # Give the connection back now, not after the email.
+    return MessageResponse(
+        message="If an account exists for that email, a reset link has been sent."
     )
-
-    background_tasks.add_task(_send_reset_link, user.email, raw_token)
-    return MessageResponse(message=generic_message)
 
 
 @router.post("/auth/reset-password", response_model=MessageResponse)
