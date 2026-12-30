@@ -117,6 +117,15 @@ class WorkerBrowserManager:
             self._session = self._session_factory()
         return self._session
 
+    def warm_up(self) -> None:
+        """Open the browser while the worker has nothing to do.
+
+        Opening it takes one to three seconds. Without this, the first user
+        after a start, a crash or a recycle would wait for it.
+        """
+        if self._enabled and self._session is None:
+            self.acquire().warm_up()
+
     def job_finished(self, *, browser_error: bool = False) -> None:
         """Record a finished job; recycle the browser when due or after a crash."""
         if not self._enabled:
@@ -164,6 +173,7 @@ def run_worker_loop(*, run_once: bool = False) -> None:
                 if scan_run is None:
                     if run_once:
                         return
+                    browser_manager.warm_up()
                     sleep(poll_interval)
                     continue
 

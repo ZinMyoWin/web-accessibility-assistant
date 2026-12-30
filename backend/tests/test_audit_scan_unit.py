@@ -236,3 +236,44 @@ def test_invisible_noscript_and_template_content_is_ignored():
     )
 
     assert len(page.images) == 1
+
+
+class _RecordingSession:
+    def __init__(self) -> None:
+        self.starts = 0
+
+    def warm_up(self) -> None:
+        self.starts += 1
+
+    def is_usable(self) -> bool:
+        return True
+
+    def close(self) -> None:
+        pass
+
+
+def test_worker_opens_its_browser_before_the_first_scan():
+    sessions: list[_RecordingSession] = []
+
+    def create():
+        sessions.append(_RecordingSession())
+        return sessions[-1]
+
+    manager = scan_worker.WorkerBrowserManager(session_factory=create, enabled=True)
+    manager.warm_up()
+    manager.warm_up()
+
+    assert [session.starts for session in sessions] == [1]
+    assert manager.acquire() is sessions[0]
+
+    # A crashed browser is replaced while the worker is waiting, too.
+    manager.job_finished(browser_error=True)
+    manager.warm_up()
+    assert [session.starts for session in sessions] == [1, 1]
+
+
+def test_worker_does_not_open_a_browser_early_when_reuse_is_off():
+    manager = scan_worker.WorkerBrowserManager(
+        session_factory=lambda: pytest.fail("no browser expected"), enabled=False
+    )
+    manager.warm_up()

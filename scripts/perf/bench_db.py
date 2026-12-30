@@ -1174,9 +1174,8 @@ def main(argv: list[str] | None = None) -> int:
             ),
             iterations=iterations,
             notes=(
-                "Complete rows have scanned_page_urls populated, so no fallback query is issued. The "
-                "(status, started_at) index from migration f075 is migration-only and therefore not "
-                "present in this SQLite create_all database - the measured time is shape-only."
+                "Complete rows have scanned_page_urls populated, so no fallback query is issued. "
+                "SQLite plans queries differently from PostgreSQL - the measured time is shape-only."
             ),
         )
     )
@@ -1418,10 +1417,9 @@ def main(argv: list[str] | None = None) -> int:
                     "counts ORM instances materialized from database rows (lazy and eager loads alike)."
                 ),
                 "index_caveat": (
-                    "Migration f075 adds composite indexes via Alembic, NOT via Base.metadata, so this "
-                    "harness's SQLite create_all database does not contain them. Index performance is a "
-                    "PostgreSQL artifact and is not measured here; statement/row counts and shapes are the "
-                    "portable evidence."
+                    "The models list the composite indexes of migration f075, so this SQLite database "
+                    "contains them. SQLite uses indexes differently from PostgreSQL, so index speed is "
+                    "not measured here; statement/row counts and shapes are the portable evidence."
                 ),
                 "percentile_method": "linear interpolation between closest ranks (numpy/Excel PERCENTILE.INC)",
             },
@@ -1435,7 +1433,7 @@ def main(argv: list[str] | None = None) -> int:
         },
         "limitations": [
             "SQLite in memory is not PostgreSQL: no network round-trip, no WAL/fsync, no planner statistics, no row locks (FOR UPDATE SKIP LOCKED is ignored by SQLite). Absolute timings are optimistic lower bounds.",
-            "Migration f075 composite indexes are migration-only (not in Base.metadata), so this SQLite create_all database has none of them; index speed-ups are a PostgreSQL-only effect and are NOT measured by this harness. Statement/row counts are the portable evidence.",
+            "SQLite uses the composite indexes of migration f075 differently from PostgreSQL, so index speed-ups are NOT measured by this harness. Statement/row counts are the portable evidence.",
             "The database runs in the same process: PostgreSQL cost would add protocol serialization and network latency per statement.",
             "Synthetic rows use uniform 100-issue scans; real scans vary widely, and single-page production saves can additionally carry large base64 screenshot data URLs in scan_issues.screenshot_data_url (not seeded here because the multi-page worker publish path does not capture screenshots).",
             "No concurrent users or workers were simulated; contention, lock waits and connection-pool effects are out of scope for this benchmark.",

@@ -343,6 +343,10 @@ def test_migration_f075_creates_and_drops_expected_indexes_on_sqlite():
         operations = Operations(MigrationContext.configure(connection))
         migration.op = operations
         try:
+            # The models list these indexes too, so create_all has made them.
+            # Go back to the database as it was before this migration.
+            migration.downgrade()
+
             for table_name, expected_names in EXPECTED_F075_INDEXES.items():
                 existing_names = {
                     index["name"] for index in inspect(connection).get_indexes(table_name)

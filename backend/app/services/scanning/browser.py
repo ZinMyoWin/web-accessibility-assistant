@@ -160,6 +160,10 @@ class BrowserSession:
         self._browser = None
         self._unavailable = False
 
+    def warm_up(self) -> None:
+        """Start the browser now, so that the first page does not wait for it."""
+        self._ensure_browser()
+
     def new_page(self):
         """Return a fresh (context, page) pair, or None when Playwright is unavailable."""
         browser = self._ensure_browser()
