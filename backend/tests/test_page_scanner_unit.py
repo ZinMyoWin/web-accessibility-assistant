@@ -124,6 +124,12 @@ class _FakePage:
     def set_default_timeout(self, timeout) -> None:
         pass
 
+    def on(self, event, handler) -> None:
+        pass
+
+    def evaluate(self, script, arg=None):
+        return True
+
     def goto(self, url, wait_until=None, timeout=None):
         self.url = url
         return _FakeResponse(200)
@@ -180,7 +186,8 @@ def test_multi_page_scan_reuses_one_browser_session_across_pages(monkeypatch):
         ),
     }
     monkeypatch.setattr(page_scanner, "BrowserSession", _FakeBrowserSession)
-    monkeypatch.setattr(axe_scanner, "run_axe_core", lambda page: [])
+    monkeypatch.setattr(axe_scanner, "run_axe_core", lambda page, **_options: [])
+    monkeypatch.setattr(page_scanner, "page_concurrency", lambda: 2)
 
     result = page_scanner.scan_page(
         "https://example.com",
@@ -200,27 +207,12 @@ def test_multi_page_scan_reuses_one_browser_session_across_pages(monkeypatch):
     assert _FakeBrowserSession.closes == 1
 
 
-class _FakeLocator:
-    def __init__(self) -> None:
-        self.first = self
-
-    def count(self) -> int:
-        return 1
-
-    def scroll_into_view_if_needed(self, timeout=None) -> None:
-        pass
-
-    def bounding_box(self) -> dict[str, float]:
-        return {"x": 10.0, "y": 10.0, "width": 100.0, "height": 50.0}
-
-
 class _FakeShotPage:
     def __init__(self) -> None:
         self.screenshot_calls = 0
-        self.viewport_size = {"width": 1280, "height": 720}
 
-    def locator(self, selector):
-        return _FakeLocator()
+    def evaluate(self, script, arg=None):
+        return {"x": 10, "y": 10, "width": 100, "height": 50}
 
     def screenshot(self, **kwargs) -> bytes:
         self.screenshot_calls += 1
@@ -251,7 +243,7 @@ def test_attach_issue_screenshots_dedupes_captures_and_uploads(monkeypatch):
     issues = [
         _screenshot_issue("body > img:nth-of-type(1)"),
         _screenshot_issue("body > img:nth-of-type(1)"),
-        _screenshot_issue(None),
+        _screenshot_issue("body > img:nth-of-type(2)"),
         _screenshot_issue(None),
     ]
 
@@ -260,8 +252,8 @@ def test_attach_issue_screenshots_dedupes_captures_and_uploads(monkeypatch):
     assert page.screenshot_calls == 2
     assert len(stored) == 2
     assert issues[0].screenshot_data_url == issues[1].screenshot_data_url
-    assert issues[2].screenshot_data_url == issues[3].screenshot_data_url
-    assert all(issue.screenshot_data_url for issue in issues)
+    assert issues[2].screenshot_data_url == "stored-2"
+    assert issues[3].screenshot_data_url is None
 
 
 def test_publish_queue_state_includes_cumulative_page_issues():

@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from http.client import HTTPException
 import logging
+import socket
 from time import monotonic as _monotonic
 from time import perf_counter, sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request
 from urllib.robotparser import RobotFileParser
 
 from app.schemas.scan import ScanIssue, ScanPageResponse, ScanSummary
-from app.utils.url_utils import validate_public_http_url
+from app.utils.url_utils import open_scan_url, validate_public_http_url
 from app.services.scanning.types import (
     CrawlQueueControl,
     CrawlQueueState,
@@ -34,6 +36,7 @@ from app.services.scanning.settings import (
     _get_env_int,
     max_scan_seconds,
     max_screenshots_per_page,
+    page_concurrency,
     render_idle_timeout_ms,
     render_settle_ms,
 )
@@ -61,7 +64,9 @@ from app.services.scanning.html_checks import (
 )
 from app.services.scanning.browser import (
     BrowserSession,
+    OpenedPage,
     _new_browser_context,
+    _open_page,
     _prepare_html_for_screenshot,
     _run_playwright_analysis,
     _scan_rendered_page,
@@ -70,9 +75,7 @@ from app.services.scanning.browser import (
     _wait_for_static_content,
 )
 from app.services.scanning.screenshots import (
-    _VIEWPORT_CAPTURE_KEY,
     _attach_issue_screenshots,
-    _build_context_clip,
     _build_issue_selector,
     _capture_screenshot_bytes,
     _cloudinary_data_url_fallback_enabled,
@@ -94,6 +97,8 @@ from app.services.scanning.crawl_urls import (
 
 
 logger = logging.getLogger(__name__)
+
+MAX_PAGE_BYTES = 20 * 1024 * 1024
 
 
 def scan_page(
@@ -200,12 +205,103 @@ def _scan_single_page(
     )
 
 
+class _RequestPacer:
+    """Keep the user's pause between two page requests.
+
+    The time is counted from the previous request, so the scanner can check a
+    page during the pause and does not have to sleep first.
+    """
+
+    def __init__(self, delay_ms: int) -> None:
+        self._delay_seconds = max(delay_ms, 0) / 1000
+        self._last_request_at: float | None = None
+
+    def request_starts(self) -> None:
+        if self._last_request_at is not None:
+            remaining = self._last_request_at + self._delay_seconds - perf_counter()
+            if remaining > 0:
+                sleep(remaining)
+        self._last_request_at = perf_counter()
+
+
+class _PagePreloader:
+    """Open the next pages of a crawl while the current page is checked."""
+
+    def __init__(
+        self,
+        options: ScanOptions,
+        browser_session: BrowserSession | None,
+        pacer: _RequestPacer,
+    ) -> None:
+        enabled = options.run_browser_analysis_for_multi and browser_session is not None
+        self._extra_tabs = page_concurrency() - 1 if enabled else 0
+        self._options = options
+        self._session = browser_session
+        self._pacer = pacer
+        self._opened: dict[str, OpenedPage] = {}
+
+    @property
+    def extra_tabs(self) -> int:
+        return self._extra_tabs
+
+    def take(self, url: str) -> OpenedPage | None:
+        """Return the tab for this page, opening it now if that did not happen yet.
+
+        Returns None when early tabs are off; the page is then opened by the
+        normal single-page code.
+        """
+        if self._extra_tabs and url not in self._opened:
+            self._open(url)
+        elif not self._extra_tabs:
+            self._pacer.request_starts()
+        return self._opened.pop(url, None)
+
+    def preload(self, urls: list[str]) -> None:
+        """Open these pages and close early tabs that are no longer next."""
+        for url in [url for url in self._opened if url not in urls]:
+            self._opened.pop(url).close()
+        for url in urls:
+            if url not in self._opened:
+                self._open(url)
+
+    def _open(self, url: str) -> None:
+        self._pacer.request_starts()
+        try:
+            opened = _open_page(url, self._options, self._session)
+        except Exception as exc:
+            # The page is handled, with this error, when it is its turn.
+            opened = OpenedPage(url=url, context=None, page=None, error=exc)
+        if opened is not None:
+            self._opened[url] = opened
+
+    def close(self) -> None:
+        self.preload([])
+
+
 def _scan_multiple_pages(
     url: str,
     options: ScanOptions,
     queue_control: CrawlQueueControl | None = None,
     *,
     browser_session: BrowserSession | None = None,
+) -> ScanPageResponse:
+    pacer = _RequestPacer(options.request_delay_ms)
+    preloader = _PagePreloader(options, browser_session, pacer)
+    try:
+        return _crawl_pages(
+            url, options, queue_control, browser_session, pacer, preloader
+        )
+    finally:
+        preloader.close()
+
+
+def _crawl_pages(
+    url: str,
+    options: ScanOptions,
+    queue_control: CrawlQueueControl | None,
+    browser_session: BrowserSession | None,
+    pacer: _RequestPacer,
+    preloader: _PagePreloader,
 ) -> ScanPageResponse:
     budget_started_at = _monotonic()
     time_budget_seconds = max_scan_seconds()
@@ -217,11 +313,12 @@ def _scan_multiple_pages(
         skipped_urls=set(),
     )
     _raise_if_cancelled(queue_control)
+    pacer.request_starts()
     root_result = _scan_one_page(
         url,
         options,
         run_browser_analysis=options.run_browser_analysis_for_multi,
-        capture_screenshots=False,
+        capture_screenshots=options.run_browser_analysis_for_multi,
         browser_session=browser_session,
     )
     scanned_pages = [root_result]
@@ -260,7 +357,12 @@ def _scan_multiple_pages(
             time_budget_seconds > 0
             and (_monotonic() - budget_started_at) > time_budget_seconds
         ):
-            raise ScanError("Scan exceeded time budget")
+            # Keep what is finished. Starting again would hit the same limit.
+            logger.warning(
+                "scan of %s reached the %.0f second limit; finishing with %s page(s)",
+                url, time_budget_seconds, len(scanned_pages),
+            )
+            break
         queued_pages = _apply_queue_control(queued_pages, queue_control)
         if not queued_pages:
             break
@@ -278,20 +380,33 @@ def _scan_multiple_pages(
             skipped_urls=skipped_urls,
         )
 
-        if options.request_delay_ms > 0:
-            sleep(options.request_delay_ms / 1000)
-
         if options.respect_robots_txt and not _is_allowed_by_robots(candidate_url, robots_cache):
             visited_urls.add(normalized_candidate)
             continue
+
+        opened_page = preloader.take(candidate_url)
+        early_page = {"opened_page": opened_page} if opened_page is not None else {}
+
+        preloader.preload(
+            _pages_to_preload(
+                queued_pages,
+                visited_urls | {normalized_candidate},
+                robots_cache,
+                options,
+                limit=min(
+                    preloader.extra_tabs, options.page_limit - len(scanned_pages) - 1
+                ),
+            )
+        )
 
         try:
             page_result = _scan_one_page(
                 candidate_url,
                 options,
                 run_browser_analysis=options.run_browser_analysis_for_multi,
-                capture_screenshots=False,
+                capture_screenshots=options.run_browser_analysis_for_multi,
                 browser_session=browser_session,
+                **early_page,
             )
         except ScanError:
             visited_urls.add(normalized_candidate)
@@ -348,6 +463,26 @@ def _scan_multiple_pages(
     )
 
 
+def _pages_to_preload(
+    queued_pages: list[tuple[str, int]],
+    visited_urls: set[str],
+    robots_cache: dict[str, RobotFileParser | None],
+    options: ScanOptions,
+    *,
+    limit: int,
+) -> list[str]:
+    urls: list[str] = []
+    for url, _depth in queued_pages:
+        if len(urls) >= limit:
+            break
+        if _normalize_url(url) in visited_urls or url in urls:
+            continue
+        if options.respect_robots_txt and not _is_allowed_by_robots(url, robots_cache):
+            continue
+        urls.append(url)
+    return urls
+
+
 def _publish_queue_state(
     queue_control: CrawlQueueControl | None,
     *,
@@ -401,13 +536,16 @@ def _scan_one_page(
     run_browser_analysis: bool,
     capture_screenshots: bool,
     browser_session: BrowserSession | None = None,
+    opened_page: OpenedPage | None = None,
 ) -> PageScanResult:
     if run_browser_analysis:
+        early_page = {"opened_page": opened_page} if opened_page is not None else {}
         rendered_result = _scan_rendered_page(
             url,
             options,
             capture_screenshots=capture_screenshots,
             browser_session=browser_session,
+            **early_page,
         )
         if rendered_result is not None:
             _count_scanned_page()
@@ -424,12 +562,24 @@ def _scan_one_page(
             status_code=exc.code,
         ) from exc
     except URLError as exc:
+        if isinstance(exc.reason, TimeoutError):
+            raise ScanError(
+                "Request timed out while fetching URL", status_code=504
+            ) from exc
         raise ScanError(
             message=f"Failed to fetch URL: {exc.reason}",
             status_code=502,
+            # A server name that does not exist will not exist a second later.
+            # EAI_AGAIN means that the DNS server itself had a short problem.
+            retryable=not isinstance(exc.reason, socket.gaierror)
+            or exc.reason.errno == socket.EAI_AGAIN,
         ) from exc
     except TimeoutError as exc:
         raise ScanError("Request timed out while fetching URL", status_code=504) from exc
+    except (OSError, HTTPException) as exc:
+        raise ScanError("The website closed the connection.", status_code=502) from exc
+    except ValueError as exc:
+        raise ScanError(f"Scan target is not allowed: {exc}") from exc
 
     _validate_final_url(final_url)
     with _measure_phase("parse"):
@@ -463,13 +613,16 @@ def _fetch_page_html(url: str, timeout_seconds: float) -> tuple[str, str]:
             )
         },
     )
-    with urlopen(request, timeout=timeout_seconds) as response:
-        payload = response.read()
+    with open_scan_url(request, timeout=timeout_seconds) as response:
+        payload = response.read(MAX_PAGE_BYTES)
         content_type = response.headers.get("Content-Type", "")
         charset = "utf-8"
         if "charset=" in content_type:
             charset = content_type.split("charset=", maxsplit=1)[-1].split(";")[0].strip()
-        html = payload.decode(charset or "utf-8", errors="replace")
+        try:
+            html = payload.decode(charset or "utf-8", errors="replace")
+        except LookupError:  # The website named a text encoding that does not exist.
+            html = payload.decode("utf-8", errors="replace")
         return html, response.geturl()
 
 

@@ -11,6 +11,9 @@ import {
 import { SCAN_CANCELLED_PROGRESS_TEXT } from "@/lib/scan-notifications"
 import { makeSavedScanDetail } from "@/test/saved-scan-fixtures"
 
+// These tests count single polls, so every poll takes the same time here.
+vi.mock("@/lib/poll-interval", () => ({ getPollInterval: () => 2000 }))
+
 vi.mock("@/lib/contexts/AuthContext", () => ({
   useAuth: () => ({ token: "test-token" }),
 }))

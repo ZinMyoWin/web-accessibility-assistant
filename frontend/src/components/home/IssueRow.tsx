@@ -4,6 +4,7 @@ import { useId, useState } from "react"
 import { ChevronDown } from "lucide-react"
 import { getBestLocator } from "@/components/home/utils"
 import { severityBadgeClass } from "@/components/home/constants"
+import { IssueScreenshot } from "@/components/issues/IssueScreenshot"
 import type { ScanIssue } from "@/components/home/types"
 
 type IssueRowProps = {
@@ -12,7 +13,6 @@ type IssueRowProps = {
 
 export function IssueRow({ issue }: IssueRowProps) {
   const [expanded, setExpanded] = useState(false)
-  const [imageFailed, setImageFailed] = useState(false)
   const detailId = useId()
 
   const locator = getBestLocator(issue)
@@ -74,22 +74,13 @@ export function IssueRow({ issue }: IssueRowProps) {
             </div>
           )}
 
-          {issue.screenshot_data_url && !imageFailed && (
-            <div className="my-3 overflow-hidden rounded-[var(--radius)] border-[0.5px] border-border bg-background">
-              <img
-                className="block max-h-[300px] w-full object-contain"
-                src={issue.screenshot_data_url}
-                alt={`Screenshot for ${issue.rule_id}`}
-                onError={() => setImageFailed(true)}
-              />
-            </div>
-          )}
-
-          {issue.screenshot_data_url && imageFailed && (
-            <div className="my-3 rounded-[var(--radius)] border-[0.5px] border-border bg-background p-3.5 text-xs text-muted-foreground">
-              Screenshot unavailable - some sites block automated capture.
-            </div>
-          )}
+          <div className="my-3">
+            <IssueScreenshot
+              key={issue.screenshot_data_url}
+              src={issue.screenshot_data_url}
+              alt={`Screenshot for ${issue.rule_id}`}
+            />
+          </div>
 
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1">

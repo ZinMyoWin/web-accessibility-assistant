@@ -1,7 +1,7 @@
 import type { ScanIssue, ScanResponse } from "@/components/home/types"
+import { getPollInterval } from "@/lib/poll-interval"
 import { fetchSavedScan, type SavedScanDetail } from "@/lib/saved-scans"
 
-const POLL_INTERVAL_MS = 2000
 
 /** Thrown internally when the user cancels a running scan. */
 export class ScanCancelledError extends Error {
@@ -28,8 +28,8 @@ export async function pollScanUntilComplete(
   let loadedIssueTotal = 0
   let latestIssueId: string | null | undefined
 
-  while (!shouldStop()) {
-    await wait(POLL_INTERVAL_MS)
+  for (let polls = 0; !shouldStop(); polls += 1) {
+    await wait(getPollInterval(polls))
 
     if (shouldStop()) {
       throw new ScanCancelledError()

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from html import escape
+import ipaddress
 import re
-from typing import TYPE_CHECKING
+from time import monotonic
+from typing import TYPE_CHECKING, Any
 
 from app.schemas.scan import ScanIssue
-from app.utils.url_utils import validate_public_http_url
+from app.utils.url_utils import private_targets_allowed, validate_public_http_url
 from app.services.scanning.types import (
     PageScanResult,
     ScanError,
@@ -16,6 +19,7 @@ from app.services.scanning.types import (
 from app.services.scanning.settings import (
     DEFAULT_WCAG_STANDARD,
     render_idle_timeout_ms,
+    render_quiet_ms,
     render_settle_ms,
 )
 from app.services.scanning.timing import (
@@ -65,6 +69,82 @@ _BACKGROUND_RESOURCE_URL = re.compile(
     + r")\.?(?=[:/?#]|$)",
     re.IGNORECASE,
 )
+
+
+# The scan may stop waiting when these kinds of requests are done. Pictures,
+# fonts and open live connections do not add elements to the page.
+_CONTENT_REQUEST_TYPES = frozenset({"document", "script", "stylesheet", "fetch", "xhr"})
+
+# After an answer arrives, the page needs a moment to draw it.
+_REQUEST_QUIET_SECONDS = 0.1
+
+_LOAD_WAIT_MS = 1000
+_QUIET_POLL_MS = 50
+
+
+# Runs in the scanned page before its own scripts and notes the time of the
+# last change. A page that loaded in a background tab is then already "quiet".
+_TRACK_CHANGES_SCRIPT = """
+(() => {
+  if (window.top !== window) return
+  const state = { changedAt: performance.now() }
+  const note = () => { state.changedAt = performance.now() }
+  Object.defineProperty(window, "__accessAuditChanges", { value: state, configurable: true })
+  new MutationObserver(note).observe(document, {
+    childList: true, subtree: true, characterData: true,
+  })
+  window.addEventListener("load", note, { once: true })
+})()
+"""
+
+_PAGE_IS_QUIET_SCRIPT = """
+([quietMs, needsLoad]) => {
+  if (needsLoad && document.readyState !== "complete") return false
+  const changedAt = window.__accessAuditChanges?.changedAt ?? 0
+  return performance.now() - changedAt >= quietMs
+}
+"""
+
+
+@dataclass
+class OpenedPage:
+    """A browser tab whose address was requested and that may still be loading."""
+
+    url: str
+    context: Any
+    page: Any
+    response: Any = None
+    pending_requests: set = field(default_factory=set)
+    last_request_ended_at: float = 0.0
+    error: Exception | None = None
+
+    def track_requests(self) -> None:
+        self.page.on("request", self._request_started)
+        self.page.on("requestfinished", self._request_ended)
+        self.page.on("requestfailed", self._request_ended)
+
+    def _request_started(self, request) -> None:
+        if request.resource_type in _CONTENT_REQUEST_TYPES:
+            self.pending_requests.add(request)
+
+    def _request_ended(self, request) -> None:
+        if request in self.pending_requests:
+            self.pending_requests.discard(request)
+            self.last_request_ended_at = monotonic()
+
+    def requests_are_quiet(self) -> bool:
+        return (
+            not self.pending_requests
+            and monotonic() - self.last_request_ended_at >= _REQUEST_QUIET_SECONDS
+        )
+
+    def close(self) -> None:
+        if self.context is None:
+            return
+        try:
+            self.context.close()
+        except Exception:
+            pass
 
 
 class BrowserSession:
@@ -162,12 +242,55 @@ def _validate_final_url(final_url: str) -> None:
         raise ScanError(f"Scan target is not allowed: {exc}") from exc
 
 
+def _validate_server_address(response) -> None:
+    """Reject a page that was really served from inside the private network.
+
+    The name was checked before the visit, but a DNS server can answer with a
+    different address the second time. This looks at the address that was used.
+    """
+    if response is None or private_targets_allowed():
+        return
+    try:
+        address = (response.server_addr() or {}).get("ipAddress", "")
+        is_public = ipaddress.ip_address(address.strip("[]")).is_global
+    except Exception:
+        return  # Not reported, for example behind a proxy.
+    if not is_public:
+        raise ScanError("Scan target is not allowed: it is on a private network address")
+
+
+def _open_page(url: str, options: ScanOptions, session: BrowserSession) -> OpenedPage | None:
+    """Request a page in a new tab and return as soon as the server answers.
+
+    The browser keeps loading it in the background, so a crawl can open the
+    next page early and use the loading time to check the current one.
+    """
+    with _measure_phase("browser_setup"):
+        page_handle = session.new_page()
+    if page_handle is None:
+        return None
+    context, page = page_handle
+    opened = OpenedPage(url=url, context=context, page=page)
+    try:
+        page.set_default_timeout(options.page_timeout_ms)
+        opened.track_requests()
+        with _measure_phase("goto"):
+            opened.response = page.goto(
+                url, wait_until="commit", timeout=options.page_timeout_ms
+            )
+    except BaseException:
+        opened.close()
+        raise
+    return opened
+
+
 def _scan_rendered_page(
     url: str,
     options: ScanOptions,
     *,
     capture_screenshots: bool,
     browser_session: BrowserSession | None = None,
+    opened_page: OpenedPage | None = None,
 ) -> PageScanResult | None:
     try:
         from app.services.axe_scanner import merge_issues, run_axe_core
@@ -181,27 +304,24 @@ def _scan_rendered_page(
         session = owned_session = BrowserSession()
 
     try:
-        with _measure_phase("browser_setup"):
-            page_handle = session.new_page()
-        if page_handle is None:
+        opened = opened_page or _open_page(url, options, session)
+        if opened is None:
             return None
-        context, page = page_handle
+        if opened.error is not None:
+            raise opened.error
+        page, response = opened.page, opened.response
         try:
-            page.set_default_timeout(options.page_timeout_ms)
-            with _measure_phase("goto"):
-                response = page.goto(
-                    url,
-                    wait_until="domcontentloaded",
-                    timeout=options.page_timeout_ms,
-                )
+            _validate_server_address(response)
             if response and response.status >= 400:
                 raise ScanError(
                     message=f"Failed to fetch URL. HTTP {response.status}",
                     status_code=response.status,
                 )
 
+            with _measure_phase("goto"):
+                page.wait_for_load_state("domcontentloaded", timeout=options.page_timeout_ms)
             with _measure_phase("render_wait"):
-                _wait_for_rendered_content(page, options.page_timeout_ms)
+                _wait_for_rendered_content(opened, options.page_timeout_ms)
             with _measure_phase("page_content"):
                 html = page.content()
                 final_url = page.url
@@ -241,10 +361,7 @@ def _scan_rendered_page(
                 issues=issues,
             )
         finally:
-            try:
-                context.close()
-            except Exception:
-                pass
+            opened.close()
     except ScanError:
         raise
     except Exception:
@@ -352,6 +469,7 @@ def _new_browser_context(browser):
         ),
     )
     context.route(_BACKGROUND_RESOURCE_URL, _handle_background_request)
+    context.add_init_script(_TRACK_CHANGES_SCRIPT)
     return context
 
 
@@ -378,25 +496,33 @@ def _handle_background_request(route: Route) -> None:
     route.abort("blockedbyclient")
 
 
-def _wait_for_rendered_content(page, page_timeout_ms: int) -> None:
-    """Wait for late-injected DOM content without paying a fixed ~1s settle.
+def _wait_for_rendered_content(opened: OpenedPage, page_timeout_ms: int) -> None:
+    """Wait until the page has finished building itself, and no longer.
 
-    A short ``load`` wait is followed by ``networkidle`` (which itself implies
-    ~500ms of network quiet, enough for the demo SPA's 150ms injection) and a
-    small configurable settle time. Both timeouts are env-tunable.
+    The page is ready when it has loaded, no element was added for a short time
+    (``SCAN_RENDER_QUIET_MS``) and no request for content is still running. Chat
+    and analytics tools never stop sending small requests. Those end quickly, so
+    they do not hold up the scan. ``SCAN_RENDER_IDLE_TIMEOUT_MS`` still limits
+    the wait for a page that never becomes quiet.
     """
-    idle_timeout_ms = render_idle_timeout_ms()
+    page = opened.page
+    quiet_timeout_ms = render_idle_timeout_ms()
     if page_timeout_ms > 0:
-        idle_timeout_ms = min(idle_timeout_ms, page_timeout_ms)
+        quiet_timeout_ms = min(quiet_timeout_ms, page_timeout_ms)
+    started_at = monotonic()
+    load_deadline = started_at + _LOAD_WAIT_MS / 1000
+    deadline = load_deadline + quiet_timeout_ms / 1000
 
-    try:
-        page.wait_for_load_state("load", timeout=min(idle_timeout_ms, 1000))
-    except Exception:
-        pass
-    try:
-        page.wait_for_load_state("networkidle", timeout=idle_timeout_ms)
-    except Exception:
-        pass
+    while (now := monotonic()) < deadline:
+        try:
+            is_quiet = page.evaluate(
+                _PAGE_IS_QUIET_SCRIPT, [render_quiet_ms(), now < load_deadline]
+            )
+        except Exception:
+            is_quiet = False  # The page is moving to another address.
+        if is_quiet and opened.requests_are_quiet():
+            break
+        page.wait_for_timeout(_QUIET_POLL_MS)
 
     settle_ms = render_settle_ms()
     if settle_ms > 0:

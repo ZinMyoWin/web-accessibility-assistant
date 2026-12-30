@@ -1,9 +1,10 @@
 """URL validation helpers for scan targets.
 
-Scan targets are fetched server-side, so the input needs basic SSRF protection.
-The strict private-network check is controlled by ``SCAN_ALLOW_PRIVATE_TARGETS``
-(default ``"true"`` so local demos and tests keep working); production
-deployments should set it to ``"false"``.
+Scan targets are fetched by the server. Without a check, somebody could ask it to
+open addresses that only exist inside its own network (this attack is called
+SSRF, server-side request forgery). ``SCAN_ALLOW_PRIVATE_TARGETS`` controls the
+check. When it is not set, private addresses are allowed on a developer's
+computer, so local demos keep working, and blocked on known hosting services.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import logging
 import os
 import socket
 from urllib.parse import urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 logger = logging.getLogger(__name__)
 
@@ -21,15 +23,33 @@ ALLOW_PRIVATE_TARGETS_ENV = "SCAN_ALLOW_PRIVATE_TARGETS"
 _ALLOW_PRIVATE_VALUES = {"1", "true", "yes", "on"}
 _DENY_PRIVATE_VALUES = {"0", "false", "no", "off"}
 
+# Hosting services set these variables themselves.
+_HOSTED_ENVIRONMENT_MARKERS = (
+    "RENDER",
+    "DYNO",
+    "K_SERVICE",
+    "FLY_APP_NAME",
+    "RAILWAY_ENVIRONMENT",
+    "WEBSITE_SITE_NAME",
+    "ECS_CONTAINER_METADATA_URI_V4",
+)
+
 _warned_private_targets_allowed = False
+
+
+def is_hosted_environment() -> bool:
+    """Return True when the code runs on a known public hosting service."""
+    return any(os.getenv(name, "").strip() for name in _HOSTED_ENVIRONMENT_MARKERS)
 
 
 def private_targets_allowed() -> bool:
     """Return True when private/loopback scan targets may be fetched."""
     raw_value = os.getenv(ALLOW_PRIVATE_TARGETS_ENV, "").strip().lower()
+    if raw_value in _ALLOW_PRIVATE_VALUES:
+        return True
     if raw_value in _DENY_PRIVATE_VALUES:
         return False
-    return True
+    return not is_hosted_environment()
 
 
 def _warn_private_targets_allowed_once() -> None:
@@ -47,8 +67,8 @@ def validate_public_http_url(url: str) -> str:
     """Validate a scan target URL, rejecting malformed or (optionally) private hosts.
 
     Always rejects non-http(s) URLs, URLs with embedded credentials, URLs longer
-    than 2048 characters, and URLs without a host. When
-    ``SCAN_ALLOW_PRIVATE_TARGETS`` is ``"false"`` it additionally resolves the
+    than 2048 characters, and URLs without a host. When private targets are not
+    allowed (see ``private_targets_allowed``) it additionally resolves the
     hostname and rejects private, loopback, link-local, reserved, multicast and
     otherwise non-global IPv4/IPv6 addresses, including resolution failures.
     """
@@ -69,6 +89,24 @@ def validate_public_http_url(url: str) -> str:
 
     _assert_public_host(parsed.hostname)
     return url
+
+
+class _CheckedRedirectHandler(HTTPRedirectHandler):
+    """Check every step of a redirect, not only the first and last address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_public_http_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def open_scan_url(target: str | Request, *, timeout: float):
+    """Open a scan target with Python's HTTP client, checking all redirects.
+
+    Raises ``ValueError`` when the target or a redirect is not allowed.
+    """
+    url = target.full_url if isinstance(target, Request) else target
+    validate_public_http_url(url)
+    return build_opener(_CheckedRedirectHandler()).open(target, timeout=timeout)
 
 
 def _assert_public_host(host: str) -> None:

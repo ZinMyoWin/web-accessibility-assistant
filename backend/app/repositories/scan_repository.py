@@ -361,7 +361,13 @@ def retry_or_fail_running_scan(
     error_message: str,
     failed_at: datetime,
     worker_attempt: int | None = None,
+    attempt_limit: int | None = None,
 ) -> ScanRun | None:
+    """Queue a failed scan again, or end it when no attempts are left.
+
+    ``attempt_limit`` lowers the scan's own limit for errors where many
+    attempts do not help. ``1`` ends the scan now.
+    """
     scan_run = get_running_scan_for_update(session, scan_id, worker_attempt)
     if scan_run is None:
         return None
@@ -374,6 +380,8 @@ def retry_or_fail_running_scan(
 
     attempts = scan_run.worker_attempts or 0
     max_attempts = scan_run.max_worker_attempts or 3
+    if attempt_limit is not None:
+        max_attempts = min(max_attempts, attempt_limit)
     scan_run.last_error = error_message
     scan_run.current_page_url = None
     scan_run.worker_id = None

@@ -902,6 +902,7 @@ def test_multi_page_scan_always_scans_submitted_start_url(monkeypatch):
 
 
 def test_multi_page_scan_can_run_browser_analysis_for_each_page(monkeypatch):
+    monkeypatch.setenv("SCAN_PAGE_CONCURRENCY", "1")
     browser_flags: list[bool] = []
 
     def fake_scan_one_page(url, options, *, run_browser_analysis, capture_screenshots, browser_session=None):

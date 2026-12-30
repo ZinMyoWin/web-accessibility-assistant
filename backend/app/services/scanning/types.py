@@ -8,11 +8,28 @@ from typing import Callable
 from app.schemas.scan import ScanIssue
 
 
+# These answers are temporary, although their codes start with 4.
+_TEMPORARY_CLIENT_ERRORS = {408, 425, 429}
+
+
 class ScanError(Exception):
-    def __init__(self, message: str, status_code: int = 400) -> None:
+    """A scan failure with a message for the user.
+
+    ``retryable`` says whether another attempt could succeed. A missing page
+    (404) will still be missing a second later; a timeout may be over.
+    """
+
+    def __init__(
+        self, message: str, status_code: int = 400, *, retryable: bool | None = None
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+        self.retryable = (
+            status_code >= 500 or status_code in _TEMPORARY_CLIENT_ERRORS
+            if retryable is None
+            else retryable
+        )
 
 
 class ScanCancelled(Exception):

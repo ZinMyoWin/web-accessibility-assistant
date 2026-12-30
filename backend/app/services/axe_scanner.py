@@ -41,6 +41,15 @@ OVERLAP_AXE_TO_CUSTOM: dict[str, str] = {
     "heading-order": "heading-order",
 }
 
+# Our own checks look for something else under the same name, so an axe-core
+# finding of these rules is always new information:
+# - link-name: axe-core finds links with no name, our check finds vague names.
+# - html-lang-valid: axe-core finds an invalid lang, our check a missing one.
+DISTINCT_AXE_RULES = frozenset({"link-name", "html-lang-valid"})
+
+# Separates the parts of a path that goes into a web component (shadow DOM).
+SHADOW_PATH_SEPARATOR = " >>> "
+
 _axe_script_cache: str | None = None
 
 
@@ -160,10 +169,12 @@ def run_axe_core(
     tag_values = build_axe_tag_values(wcag_standard, include_best_practices)
     tag_values_json = json.dumps(tag_values)
     # Keep all violation nodes and limit detail for results the scanner discards.
+    # axe-core is not loaded inside iframes, so asking them only costs waiting time.
     raw_results = page.evaluate(
         f"""
         () => axe.run(document, {{
             resultTypes: ['violations'],
+            iframes: false,
             runOnly: {{
                 type: 'tag',
                 values: {tag_values_json}
@@ -193,8 +204,7 @@ def _map_axe_results(raw_results: dict) -> list[ScanIssue]:
             if len(html_snippet) > 200:
                 html_snippet = html_snippet[:197] + "..."
 
-            target_selectors = node.get("target", [])
-            dom_path = target_selectors[0] if target_selectors else None
+            dom_path = _build_target_path(node.get("target", []))
 
             recommendation = _build_recommendation(node, help_url)
 
@@ -212,6 +222,20 @@ def _map_axe_results(raw_results: dict) -> list[ScanIssue]:
             )
 
     return issues
+
+
+def _build_target_path(target: list) -> str | None:
+    """Turn an axe-core target into one text path.
+
+    axe-core gives a plain selector for normal elements. For an element inside
+    a web component it gives a list: the component first, then the element.
+    """
+    if not target:
+        return None
+    selector = target[0]
+    if isinstance(selector, (list, tuple)):
+        return SHADOW_PATH_SEPARATOR.join(str(part) for part in selector)
+    return str(selector)
 
 
 def _build_recommendation(node: dict, help_url: str) -> str:
@@ -289,15 +313,16 @@ def merge_issues(
     """Merge custom and axe-core issues, deduplicating overlapping rules.
 
     For overlapping rules, the custom issue is kept (it has line/column info)
-    and enriched with WCAG criteria from axe-core. Axe-only rules are appended.
+    and enriched with WCAG criteria from axe-core. An axe-core issue is dropped
+    only when a custom issue really reports the same problem.
     """
     overlapping_custom_ids = set(OVERLAP_AXE_TO_CUSTOM.values())
-    overlapping_axe_ids = set(OVERLAP_AXE_TO_CUSTOM.keys())
+    reported_custom_ids = {issue.rule_id for issue in custom_issues}
 
     axe_wcag_by_rule: dict[str, list[str]] = {}
     for issue in axe_issues:
         custom_id = OVERLAP_AXE_TO_CUSTOM.get(issue.rule_id)
-        if custom_id and issue.wcag_criteria:
+        if custom_id and issue.wcag_criteria and issue.rule_id not in DISTINCT_AXE_RULES:
             existing = axe_wcag_by_rule.get(custom_id, [])
             for tag in issue.wcag_criteria:
                 if tag not in existing:
@@ -316,7 +341,19 @@ def merge_issues(
         merged.append(issue)
 
     for issue in axe_issues:
-        if issue.rule_id not in overlapping_axe_ids:
+        if not _is_covered_by_custom_issue(issue, reported_custom_ids):
             merged.append(issue)
 
     return merged
+
+
+def _is_covered_by_custom_issue(issue: ScanIssue, reported_custom_ids: set[str]) -> bool:
+    if issue.rule_id in DISTINCT_AXE_RULES:
+        return False
+    if OVERLAP_AXE_TO_CUSTOM.get(issue.rule_id) not in reported_custom_ids:
+        return False
+    # The custom checks read the page's HTML text. They cannot see inside web
+    # components, and an image check there only looks for a missing alt.
+    if SHADOW_PATH_SEPARATOR in (issue.dom_path or ""):
+        return False
+    return not (issue.rule_id == "image-alt" and re.search(r"\salt(=|\s|>)", issue.element))

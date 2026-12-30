@@ -45,6 +45,12 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 DEFAULT_POLL_INTERVAL_SECONDS = 0.5
 DEFAULT_BROWSER_MAX_JOBS = 250
 
+# A wrong address stays wrong, so it is not tried again. A website that was
+# slow or down for a moment gets one more chance. A crash of our own browser
+# keeps the scan's full number of attempts.
+PERMANENT_ERROR_ATTEMPTS = 1
+TEMPORARY_ERROR_ATTEMPTS = 2
+
 
 def browser_reuse_enabled() -> bool:
     """Return whether the worker should keep one browser across scan jobs."""
@@ -219,9 +225,17 @@ def _run_claimed_scan(
     except ScanCancelled:
         mark_scan_cancelled(db, scan_id, worker_attempt=worker_attempt)
     except ValueError as exc:
-        _fail_scan(db, scan_id, str(exc), worker_attempt=worker_attempt)
+        _fail_scan(
+            db, scan_id, str(exc), worker_attempt=worker_attempt,
+            attempt_limit=PERMANENT_ERROR_ATTEMPTS,
+        )
     except ScanError as exc:
-        _fail_scan(db, scan_id, exc.message, worker_attempt=worker_attempt)
+        _fail_scan(
+            db, scan_id, exc.message, worker_attempt=worker_attempt,
+            attempt_limit=(
+                TEMPORARY_ERROR_ATTEMPTS if exc.retryable else PERMANENT_ERROR_ATTEMPTS
+            ),
+        )
     except Exception:
         browser_error = True
         db.rollback()
@@ -287,26 +301,33 @@ def _log_scan_timings(scan_run: ScanRun, result, elapsed_ms: float) -> None:
     logger.info("scan_timing %s", json.dumps(payload, default=str, sort_keys=True))
 
 
-def _fail_scan(db: Session, scan_id: UUID, message: str, *, worker_attempt: int) -> None:
+def _fail_scan(
+    db: Session,
+    scan_id: UUID,
+    message: str,
+    *,
+    worker_attempt: int,
+    attempt_limit: int | None = None,
+) -> None:
     scan_run = retry_or_fail_running_scan(
         db,
         scan_id,
         error_message=message,
         failed_at=datetime.now(UTC),
         worker_attempt=worker_attempt,
+        attempt_limit=attempt_limit,
     )
     if scan_run is not None:
         logger.info("scan job %s ended as %s after failure: %s", scan_id, scan_run.status, message)
 
 
-
 def _scan_options_from_payload(payload: dict[str, object]) -> ScanOptions:
     return ScanOptions(
         mode=str(payload.get("mode") or "multi"),
-        page_limit=int(payload.get("page_limit") or 5),
-        crawl_depth=int(payload.get("crawl_depth") or 3),
-        request_delay_ms=int(payload.get("request_delay_ms") or 250),
-        page_timeout_ms=int(payload.get("page_timeout_ms") or 15000),
+        page_limit=_int_option(payload, "page_limit", 5),
+        crawl_depth=_int_option(payload, "crawl_depth", 3),
+        request_delay_ms=_int_option(payload, "request_delay_ms", 250),
+        page_timeout_ms=_int_option(payload, "page_timeout_ms", 15000),
         ignored_url_patterns=tuple(_string_list(payload.get("ignored_url_patterns"))),
         stay_within_domain=bool(payload.get("stay_within_domain", True)),
         respect_robots_txt=bool(payload.get("respect_robots_txt", True)),
@@ -320,6 +341,12 @@ def _scan_options_from_payload(payload: dict[str, object]) -> ScanOptions:
         wcag_standard=str(payload.get("wcag_standard") or DEFAULT_WCAG_STANDARD),
         include_best_practices=bool(payload.get("include_best_practices", True)),
     )
+
+
+def _int_option(payload: dict[str, object], name: str, default: int) -> int:
+    """Read a number; ``0`` is a real choice, only a missing value uses the default."""
+    value = payload.get(name)
+    return default if value is None else int(value)
 
 
 def _string_list(value: object) -> list[str]:
