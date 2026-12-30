@@ -1,5 +1,5 @@
 import { createMcpHandler } from "@modelcontextprotocol/server"
-import { authenticate, createDelegation } from "./auth"
+import { authenticate, createDelegation, subjectLogKey } from "./auth"
 import { McpBackendClient } from "./backend"
 import { getMcpConfig, McpHttpError, metadataUrl, type McpConfig } from "./config"
 import { createAccessAuditServer } from "./server"
@@ -40,18 +40,20 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
     const identity = await authenticate(request, config)
     const assertion = await createDelegation(identity, config)
     const backend = new McpBackendClient(config, assertion, request.signal)
-    const { user_id: userId } = await backend.identity()
+    // The backend checks the account link on every tool call. Checking it here as
+    // well made a sleeping backend or a missing link look like a broken connection.
+    const account = subjectLogKey(identity)
     if (request.method !== "POST") {
       throw new McpHttpError(405, "Use POST for this stateless MCP endpoint.", "method_not_allowed")
     }
-    const handler = createMcpHandler(() => createAccessAuditServer(backend, userId), {
+    const handler = createMcpHandler(() => createAccessAuditServer(backend, account), {
       legacy: "stateless",
       responseMode: "json",
       maxRequestBodySize: 32 * 1024,
       maxSubscriptions: 0,
     })
     const response = await handler.fetch(request, {
-      authInfo: { token: assertion, clientId: userId, scopes: ["scans:read"], expiresAt: identity.expiresAt },
+      authInfo: { token: assertion, clientId: account, scopes: ["scans:read"], expiresAt: identity.expiresAt },
     })
     response.headers.set("Cache-Control", "no-store")
     response.headers.set("X-Content-Type-Options", "nosniff")

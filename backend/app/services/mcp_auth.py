@@ -11,6 +11,11 @@ import time
 from fastapi import HTTPException
 
 
+# The website and the API run on different computers, and two clocks are never
+# exactly equal. Without this, one second of difference refuses a good request.
+CLOCK_TOLERANCE_SECONDS = 30
+
+
 def verify_mcp_assertion(token: str) -> dict[str, object]:
     """Accept only short-lived assertions minted by our trusted MCP frontend."""
     secret = os.getenv("MCP_INTERNAL_SECRET", "")
@@ -41,10 +46,14 @@ def verify_mcp_assertion(token: str) -> dict[str, object]:
         issued, expires = claims.get("iat"), claims.get("exp")
         if type(issued) is not int or type(expires) is not int:
             raise ValueError("missing timestamps")
-        if not (issued <= now < expires <= issued + 60):
+        if not issued < expires <= issued + 60:
+            raise ValueError("invalid lifetime")
+        if not (
+            issued - CLOCK_TOLERANCE_SECONDS <= now < expires + CLOCK_TOLERANCE_SECONDS
+        ):
             raise ValueError("invalid lifetime")
         not_before = claims.get("nbf", issued)
-        if type(not_before) is not int or not_before > now:
+        if type(not_before) is not int or not_before > now + CLOCK_TOLERANCE_SECONDS:
             raise ValueError("assertion not active")
         if (
             claims.get("iss") != "waa-mcp"

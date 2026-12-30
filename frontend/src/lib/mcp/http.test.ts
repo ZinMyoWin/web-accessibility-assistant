@@ -15,8 +15,8 @@ let keys: Awaited<ReturnType<typeof generateKeyPair>>
 let jwksServer: Server
 let jwksUrl: string
 let accessToken: string
-let backendStatus = 200
 let backendDataStatus = 200
+let backendFailuresBeforeSuccess = 0
 let backendInvalidJson = false
 let backendOversized = false
 let backendCalls: Array<{ path: string; subject: string; token: string }> = []
@@ -56,8 +56,8 @@ beforeEach(async () => {
   vi.stubEnv("AUTH_API_BASE_URL", "http://backend:8000")
   vi.stubEnv("MCP_ALLOWED_ORIGINS", "")
   backendCalls = []
-  backendStatus = 200
   backendDataStatus = 200
+  backendFailuresBeforeSuccess = 0
   backendInvalidJson = false
   backendOversized = false
   accessToken = await sign()
@@ -70,10 +70,13 @@ beforeEach(async () => {
     const path = new URL(request.url).pathname
     const subject = String(payload.sub)
     backendCalls.push({ path, subject, token: delegation })
-    const status = path === "/mcp/identity" ? backendStatus : backendDataStatus
+    if (backendFailuresBeforeSuccess > 0) {
+      backendFailuresBeforeSuccess -= 1
+      throw new TypeError("fetch failed")
+    }
+    const status = backendDataStatus
     if (status !== 200) return Response.json({ detail: "INTERNAL_SECRET_DO_NOT_LEAK" }, { status, headers: status === 429 ? { "Retry-After": "12" } : {} })
     if (backendInvalidJson) return Response.json({ unexpected: "invalid upstream schema" })
-    if (path === "/mcp/identity") return Response.json({ user_id: "78a701da-376f-4f88-ac94-f344b0b7ca43" })
     if (backendOversized) return new Response("x".repeat(512 * 1024 + 1))
     if (path === "/mcp/scans") return Response.json({ total: 1, limit: 20, offset: 0, items: [summary(subject)] })
     if (path === `/mcp/scans/${scanId}/issues`) return Response.json({ scan_id: scanId, total: 1, limit: 20, offset: 0, items: [{ rule_id: "image-alt", severity: "high", element: "img", message: "Image lacks alternative text", recommendation: "Add descriptive alternative text", page_url: "https://example.com/", wcag_criteria: ["1.1.1"] }] })
@@ -115,7 +118,8 @@ describe("MCP Streamable HTTP integration", () => {
     const result = await client.callTool({ name: "list_scans", arguments: {} })
     expect(result.isError).not.toBe(true)
     expect(result.structuredContent).toMatchObject({ total: 1, items: [summary()] })
-    expect(backendCalls.some((call) => call.path === "/mcp/identity")).toBe(true)
+    // One tool call is one backend request, so it counts once for the rate limit.
+    expect(backendCalls.map((call) => call.path)).toEqual(["/mcp/scans"])
     expect(backendCalls.every((call) => call.token !== accessToken && call.subject === "user-alpha")).toBe(true)
   })
 
@@ -171,28 +175,49 @@ describe("MCP Streamable HTTP integration", () => {
     expect(backendCalls).toEqual([])
   })
 
-  it("propagates safe rate-limit retry information", async () => {
-    backendStatus = 429
-    const response = await rpc("tools/list")
-    expect(response.status).toBe(429)
-    expect(response.headers.get("retry-after")).toBe("12")
-    expect(await response.text()).not.toContain("INTERNAL_SECRET_DO_NOT_LEAK")
+  it("says how long to wait when there are too many requests", async () => {
+    const client = await connect()
+    backendDataStatus = 429
+    const result = await client.callTool({ name: "list_scans", arguments: {} })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result)).toContain("Try again in 12 seconds")
+    expect(JSON.stringify(result)).not.toContain("INTERNAL_SECRET_DO_NOT_LEAK")
   })
 
-  it("rejects unlinked identities before discovery or execution", async () => {
-    backendStatus = 403
-    const response = await rpc("tools/list")
-    expect(response.status).toBe(403)
-    expect(await response.text()).toContain("Link your OAuth identity")
-    expect(backendCalls).toHaveLength(1)
-    expect(backendCalls[0].path).toBe("/mcp/identity")
+  it("lets an unlinked account connect and explains how to link it, without showing data", async () => {
+    backendDataStatus = 403
+    const client = await connect()
+    expect((await client.listTools()).tools).toHaveLength(3)
+    const result = await client.callTool({ name: "list_scans", arguments: {} })
+    expect(result.isError).toBe(true)
+    expect(result.structuredContent).toBeUndefined()
+    expect(JSON.stringify(result)).toContain("https://audit.example.com/preferences#sec-mcp")
   })
 
-  it("honors cancellation of the request before backend work", async () => {
+  it("waits for a scan service that is waking up", async () => {
+    const client = await connect()
+    backendFailuresBeforeSuccess = 1
+    const result = await client.callTool({ name: "list_scans", arguments: {} })
+    expect(result.isError).not.toBe(true)
+    expect(backendCalls).toHaveLength(2)
+  })
+
+  it("stops retrying and says that the service is starting", async () => {
+    const client = await connect()
+    backendDataStatus = 503
+    const result = await client.callTool({ name: "list_scans", arguments: {} })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result)).toContain("may be starting up")
+    expect(backendCalls).toHaveLength(3)
+  })
+
+  it("does not start backend work for a cancelled request", async () => {
     const controller = new AbortController()
     controller.abort()
-    const response = await handleMcpRequest(new Request(resourceUrl, { method: "POST", headers: { Authorization: `Bearer ${accessToken}` }, body: "{}", signal: controller.signal }))
-    expect(response.status).toBe(504)
+    await handleMcpRequest(new Request(resourceUrl, { method: "POST", headers: {
+      "Content-Type": "application/json", Accept: "application/json, text/event-stream",
+      Authorization: `Bearer ${accessToken}`,
+    }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_scans", arguments: {} } }), signal: controller.signal }))
     expect(backendCalls).toEqual([])
   })
 
@@ -218,7 +243,7 @@ describe("MCP Streamable HTTP integration", () => {
     const client = await connect()
     const result = await client.callTool({ name, arguments: args }).catch(() => ({ isError: true }))
     expect(result.isError).toBe(true)
-    expect(backendCalls.filter((call) => call.path !== "/mcp/identity")).toEqual([])
+    expect(backendCalls).toEqual([])
   })
 
   it("keeps concurrent clients bound to their own verified identity", async () => {
@@ -229,10 +254,11 @@ describe("MCP Streamable HTTP integration", () => {
   })
 
   it("does not leak backend error details", async () => {
-    backendStatus = 500
-    const response = await rpc("tools/list")
-    expect(response.status).toBeGreaterThanOrEqual(500)
-    expect(await response.text()).not.toContain("INTERNAL_SECRET_DO_NOT_LEAK")
+    const client = await connect()
+    backendDataStatus = 500
+    const result = await client.callTool({ name: "list_scans", arguments: {} })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result)).not.toContain("INTERNAL_SECRET_DO_NOT_LEAK")
   })
 
   it("returns safe MCP tool errors when a scan is inaccessible", async () => {
@@ -253,8 +279,10 @@ describe("MCP Streamable HTTP integration", () => {
   })
 
   it("rejects invalid upstream responses", async () => {
+    const client = await connect()
     backendInvalidJson = true
-    const response = await rpc("tools/list")
-    expect(response.status).toBeGreaterThanOrEqual(500)
+    const result = await client.callTool({ name: "list_scans", arguments: {} })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result)).toContain("invalid response")
   })
 })

@@ -172,6 +172,21 @@ def test_invalid_assertions_are_rejected(api, changes):
     assert response.json() == {"detail": "Invalid or expired MCP assertion."}
 
 
+def test_small_clock_difference_between_servers_is_accepted(api):
+    client, _, _, _, _ = api
+    link(api)
+    now = int(time.time())
+
+    def status(issued: int) -> int:
+        token = assertion(iat=issued, exp=issued + 60)
+        return client.get("/mcp/identity", headers={"Authorization": f"Bearer {token}"}).status_code
+
+    assert status(now + 10) == 200
+    assert status(now - 70) == 200
+    assert status(now + 60) == 401
+    assert status(now - 120) == 401
+
+
 def test_missing_auth_unknown_identity_and_disabled_configuration(api, monkeypatch):
     client, _, _, tokens, _ = api
     assert client.get("/mcp/identity").status_code == 401
