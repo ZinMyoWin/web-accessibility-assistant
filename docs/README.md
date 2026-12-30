@@ -17,6 +17,7 @@ This folder contains deeper project documentation. Start with the root `README.m
 - [Testing and operations](engineering/testing-and-operations.md): checks, migration safety and deployment caveats.
 - Test references: [frontend suites and fixtures](engineering/frontend-tests.md), [backend suites and benchmarks](engineering/backend-tests-and-benchmarks.md).
 - [Database migration history](architecture/database-migrations.md): revision map, backfills and upgrade/downgrade cautions.
+- [Full project audit, 30 December 2026](audits/2026-12-30-full-project-audit.md): every bug that was found, its cause, its fix and the results.
 - [Audit findings](audits/code-quality-report.md): source-based risks and recommended follow-up.
 - [Audit progress and coverage](PROGRESS.md): completed evidence, remaining work and validation limits.
 - [Refactoring decisions](audits/refactoring-changelog.md): changes made and decisions deferred.

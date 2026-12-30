@@ -223,7 +223,9 @@ pairwise, per-client subjects, each distinct verified subject needs its own
 explicit link, or the provider must be configured with a suitable shared subject
 policy. An email address is not a substitute for that binding.
 
-To revoke **all** MCP identity bindings for the signed-in app account:
+To revoke **all** MCP identity bindings for the signed-in app account, open
+**Preferences → ChatGPT connection** and choose **Unlink**. The same request from
+the browser console is:
 
 ```javascript
 const response = await fetch("/api/mcp/link", { method: "DELETE" })
@@ -357,12 +359,17 @@ or raw upstream messages.
 
 - PostgreSQL atomically maintains one fixed-minute rate counter per app user.
   Different OAuth identities linked to one account share its budget across API
-  processes. Each MCP HTTP request verifies the binding through `/mcp/identity`
-  (one unit); a tool data read consumes one more. With the default 60, a minute
-  containing only tool calls permits roughly 30 calls, while discovery consumes
-  one unit. HTTP 429 includes `Retry-After`; counters reset at minute boundaries,
+  processes. One tool call uses one unit, so the default allows 60 tool calls a
+  minute. Connecting and listing the tools use none. The backend checks the link
+  on every tool call. A login without a link can connect, but it gets no data:
+  each tool answers with the address of the page where the user can link it.
+  HTTP 429 includes `Retry-After`; counters reset at minute boundaries,
   so gateway controls should also limit bursts.
-- Each backend fetch has a 10-second deadline, propagates request cancellation,
+- When the login provider's public keys cannot be downloaded, the answer is
+  HTTP 503 ("try again"), not 401 ("log in again"). Both servers accept clocks
+  that differ by up to 30 seconds.
+- A read is tried again after 0.5 and 1.5 seconds when the backend is starting
+  up. Each backend request has a 20-second deadline in total, propagates request cancellation,
   disables redirects, and validates the returned schema. Response reads stop at
   512 KiB. A pathological issue page may need a smaller `limit` even below 50.
   Structured content plus text duplicates the bounded JSON in the final MCP

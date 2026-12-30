@@ -75,7 +75,7 @@ The scanner fetches user-supplied URLs from the server. [url_utils.py](../../bac
 
 ### Functions and limits
 
-* `private_targets_allowed() -> bool` reads `SCAN_ALLOW_PRIVATE_TARGETS`. Only recognized false-like values disable private targets; the default and unrecognized values allow them. When allowed, `_warn_private_targets_allowed_once()` logs one warning per process on the first validation call.
+* `private_targets_allowed() -> bool` reads `SCAN_ALLOW_PRIVATE_TARGETS`. A true-like or false-like value decides. Without one, private targets are allowed on your own computer and blocked when `is_hosted_environment()` finds a known hosting service. When allowed, `_warn_private_targets_allowed_once()` logs one warning per process on the first validation call.
 * `validate_public_http_url(url) -> str` returns the original URL if accepted. It raises `ValueError` for a non-string/over-2,048-character input, unsupported scheme, missing host or embedded credentials. With private targets disabled it calls `_assert_public_host` before returning. The initial validator does not itself make an HTTP request, although hostname resolution can perform DNS lookup.
 * `_resolve_host_addresses(host) -> set[str]` returns a literal IP address directly or uses `socket.getaddrinfo`; lookup failure or no addresses raises `ValueError`. `_assert_public_host(host)` checks every resolved address using `ipaddress` and rejects any address for which `is_global` is false. DNS resolution success is checked at validation time, not pinned to the subsequent connection.
 

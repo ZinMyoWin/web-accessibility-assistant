@@ -136,12 +136,14 @@ Optional performance, reliability and observability variables (defaults shown; a
 ```text
 SCAN_BROWSER_REUSE_ENABLED=true      # worker reuses one Chromium across jobs
 SCAN_BROWSER_MAX_JOBS=250            # recycle the reused browser after N jobs
-SCAN_RENDER_IDLE_TIMEOUT_MS=1500     # networkidle ceiling per page
-SCAN_RENDER_SETTLE_MS=100            # extra settle time after load
-SCAN_MAX_SCREENSHOTS=10              # unique screenshots captured per page
+SCAN_RENDER_IDLE_TIMEOUT_MS=1500     # longest wait for a page that never becomes quiet
+SCAN_RENDER_QUIET_MS=500             # a page is ready when nothing was added for this long
+SCAN_RENDER_SETTLE_MS=0              # fixed extra wait for every page
+SCAN_PAGE_CONCURRENCY=2              # tabs in one multi-page scan, 1-4 (default 1 below 1 GB of memory)
+SCAN_MAX_SCREENSHOTS=20              # most element pictures per page
 SCAN_MAX_SECONDS=240                 # multi-page wall-clock time budget
 AXE_SCRIPT_PATH=                     # override the vendored axe-core asset path
-SCAN_ALLOW_PRIVATE_TARGETS=false     # recommended in production (default true for local demos)
+SCAN_ALLOW_PRIVATE_TARGETS=false     # set this on public servers (local default: true)
 DB_POOL_SIZE=5
 DB_MAX_OVERFLOW=10
 DB_POOL_TIMEOUT=30
@@ -171,9 +173,9 @@ Common mistakes:
 - `AUTH_API_BASE_URL` is server-side. In Docker it should be `http://backend:8000`.
 - `NEXT_PUBLIC_API_BASE_URL` is browser-facing. In local Docker it should be `http://localhost:8000`.
 - Keep `AUTH_SECRET` and `AUTH_JWT_SECRET` stable across restarts or sessions will break.
-- Set a real `ENCRYPTION_KEY` outside local development so stored provider keys are not protected by the development fallback.
+- Set a real `ENCRYPTION_KEY` outside local development. Without it, saved AI provider keys are encrypted with a key that is public in this repository, and the API log shows a warning. Create one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
 - Keep `PASSWORD_RESET_LOG_LINKS=false` except for local password-reset testing. It prints reset links to backend logs.
-- Set `SCAN_ALLOW_PRIVATE_TARGETS=false` in production; the default (`true`) exists so local demo/test pages on `127.0.0.1` remain scannable.
+- Set `SCAN_ALLOW_PRIVATE_TARGETS=false` in production. On your own computer, private addresses are allowed so that you can scan pages on `127.0.0.1`. On known hosting services, such as Render, they are blocked unless you set `true`.
 - Strict URL validation is not a complete network boundary: redirects and browser subrequests can reach a private address before the final URL check. Apply network egress restrictions and review the [security audit](docs/audits/code-quality-report.md).
 - Run Alembic migrations after pulling schema changes.
 
@@ -398,7 +400,7 @@ The wins come from worker-level browser reuse, tuned render waits, a screenshot 
 - Performance and observability limits: rate-limit buckets, metrics and phase timings are **per process/worker**; a multi-instance deployment needs a shared limiter/metrics store and should scrape each process.
 - Database sizing: `replicas × (DB_POOL_SIZE + DB_MAX_OVERFLOW)` must stay below the managed PostgreSQL connection limit.
 - URL validation: `backend/app/utils/url_utils.py` now rejects non-http(s), embedded credentials and overlong URLs and can block private/reserved targets via `SCAN_ALLOW_PRIVATE_TARGETS=false` (recommended production setting); DNS rebinding remains a residual risk.
-- Screenshot limits: Each image is cropped to at most 800 × 450 pixels. `SCAN_MAX_SCREENSHOTS` bounds captures per page (default 10), so very noisy pages intentionally have fewer images than issues.
+- Screenshots: each image shows only the element of the issue (at most 1200 × 800 pixels). `SCAN_MAX_SCREENSHOTS` limits the images per page (default 20). Hidden elements and issues about the whole page have no image.
 
 ## Current Gaps
 

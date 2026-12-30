@@ -127,6 +127,7 @@ Environment files and their examples are excluded by filename without opening th
 - [docs/architecture/performance-results.md](<../docs/architecture/performance-results.md>)
 - [docs/architecture/scan-performance-analysis.md](<../docs/architecture/scan-performance-analysis.md>)
 - [docs/architecture/system-architecture.md](<../docs/architecture/system-architecture.md>)
+- [docs/audits/2026-12-30-full-project-audit.md](<../docs/audits/2026-12-30-full-project-audit.md>)
 - [docs/audits/backend-coverage.md](<../docs/audits/backend-coverage.md>)
 - [docs/audits/code-quality-report.md](<../docs/audits/code-quality-report.md>)
 - [docs/audits/frontend-coverage.md](<../docs/audits/frontend-coverage.md>)

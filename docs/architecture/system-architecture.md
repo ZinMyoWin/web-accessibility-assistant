@@ -335,8 +335,9 @@ Current behavior:
 - single-page scans run the full rendered-page custom plus axe-core pipeline with screenshots when available; in worker mode they are queued for the scan-worker instead of running inside the web request
 - one shared `BrowserSession` (Playwright Chromium instance) is launched lazily per scan job and reused for every page in that job; each page still gets a fresh browser context, and the browser relaunches automatically on the next page if it crashes
 - `scan_page(url, options, queue_control=None, browser_session=None)` accepts a caller-owned session: the scan-worker passes one process-level Chromium to every job (reused, recreated on crash, recycled after `SCAN_BROWSER_MAX_JOBS` jobs, closed at shutdown), while callers that do not inject a session (direct local scans) keep the create-and-close lifecycle; `SCAN_BROWSER_REUSE_ENABLED=false` makes the worker fall back to that per-scan lifecycle too
-- render waits are env-tunable (`SCAN_RENDER_IDLE_TIMEOUT_MS` default 1500 ms, `SCAN_RENDER_SETTLE_MS` default 100 ms) while still waiting on `load` + network-idle so late-rendered SPA content is captured
-- issue screenshots use a crop of at most 800 × 450 pixels centered on the visible element or, when no element is available, on the viewport. Issues sharing a selector or the viewport fallback share one capture. The scanner takes up to `SCAN_MAX_SCREENSHOTS` per page (default 10) and uploads the images to Cloudinary concurrently after capture
+- a page is ready when it has loaded, no element was added for half a second (`SCAN_RENDER_QUIET_MS`, default 500 ms) and no content request is still running. A site that never becomes quiet is scanned after `SCAN_RENDER_IDLE_TIMEOUT_MS` (default 1500 ms). `SCAN_RENDER_SETTLE_MS` (default 0) adds a fixed extra wait
+- in a multi-page scan, the next page loads in a second tab while the current page is checked. `SCAN_PAGE_CONCURRENCY` sets the number of tabs (1-4). The default is 2, or 1 when the container has less than 1 GB of memory. The pause between two requests is kept
+- an issue screenshot shows only the element of the issue, for example only the button (at most 1200 × 800 pixels), in single-page and multi-page scans. Anything fixed in front of it is hidden first. There is no picture when the element is hidden, cannot be found, or the issue is about the whole page. Issues with the same element share one picture. The scanner takes up to `SCAN_MAX_SCREENSHOTS` per page (default 20) and uploads them to Cloudinary at the same time
 - a multi-page crawl is bounded by `SCAN_MAX_SECONDS` (default 240 s): the crawl loop fails cleanly with a time-budget error instead of running unbounded
 - every scan records phase timings (`browser_setup`, `goto`, `render_wait`, `page_content`, `parse`, `custom_checks`, `axe`, `merge`, `screenshots`, `session_teardown`) which are attached to the response as an optional `timings` field and logged by the worker as one structured `scan_timing` JSON line
 - the raw-HTML fallback now runs axe-core correctly (a swallowed `NameError` previously reduced fallback scans to custom-check-only results)
@@ -414,7 +415,7 @@ Current responsibilities:
 
 ### `backend/app/services/rate_limit.py`
 
-In-process token-bucket rate limiter for `POST /scan/page` (per authenticated user) and `/auth/signup`, `/auth/login`, `/auth/forgot-password` (per client IP).
+In-process token-bucket rate limiter for `POST /scan/page` (per authenticated user) and `/auth/signup`, `/auth/login`, `/auth/forgot-password`, `/auth/reset-password` (per visitor). On Vercel, the website sends the visitor's address together with `OAUTH_PROXY_SECRET`. The API ignores an address that comes without this secret, because anybody can write such a header.
 
 Current responsibilities:
 
@@ -429,7 +430,7 @@ Validates scan-target URLs and provides SSRF protection.
 Current responsibilities:
 
 - always reject non-`http(s)` schemes, URLs with embedded credentials, and URLs longer than 2048 characters
-- when `SCAN_ALLOW_PRIVATE_TARGETS=false` (recommended in production), resolve the hostname and reject private, loopback, link-local, reserved, multicast and non-global IPv4/IPv6 addresses (including resolution failures); the default `true` keeps local demo/test targets working and logs a one-time warning
+- when `SCAN_ALLOW_PRIVATE_TARGETS=false` (recommended in production), resolve the hostname and reject private, loopback, link-local, reserved, multicast and non-global IPv4/IPv6 addresses (including resolution failures); private targets are allowed by default on your own computer (with one warning in the log) and blocked by default on known hosting services such as Render
 - the scanner re-runs validation on the post-navigation/post-fetch final URL, but the redirect destination can already have been contacted and browser subrequests are not covered by that check; see the [security audit](../audits/code-quality-report.md)
 
 ### `backend/app/models/`
@@ -580,10 +581,10 @@ The current multi-page scan flow is:
 
 Measured before/after evidence lives in `performance-baseline.md` and `performance-results.md`; the design rationale and bottleneck ranking live in `scan-performance-analysis.md`.
 
-- **Worker browser lifecycle:** the scan-worker owns one `BrowserSession` and passes it to every job, so production scans pay no per-scan Chromium start/teardown. The session is recreated on disconnect/browser-fatal errors and recycled after `SCAN_BROWSER_MAX_JOBS` (default 250); the one-time teardown is amortised. `SCAN_BROWSER_REUSE_ENABLED=false` restores the per-scan lifecycle (used by local/direct mode and the kill switch).
-- **Per-page costs:** render waits are bounded by `SCAN_RENDER_IDLE_TIMEOUT_MS`/`SCAN_RENDER_SETTLE_MS` (default 1500/100 ms). Chromium filters a fixed list of background ad and analytics hosts before the page renders. Screenshots are capped at `SCAN_MAX_SCREENSHOTS` per page. The vendored axe-core asset keeps all violation nodes and limits detail for results the scanner discards, such as passing checks.
+- **Worker browser lifecycle:** the scan-worker owns one `BrowserSession` and passes it to every job, so production scans pay no per-scan Chromium start/teardown. The session is recreated on disconnect/browser-fatal errors and recycled after `SCAN_BROWSER_MAX_JOBS` (default 250); the one-time teardown is amortised. `SCAN_BROWSER_REUSE_ENABLED=false` restores the per-scan lifecycle (used by local/direct mode and the kill switch). The worker opens the browser while it is idle, so the first scan after a start or a crash does not wait for it.
+- **Per-page costs:** the scanner continues as soon as the page is quiet, with `SCAN_RENDER_IDLE_TIMEOUT_MS` (default 1500 ms) as the limit. Chromium filters a fixed list of background ad and analytics hosts before the page renders. Screenshots are capped at `SCAN_MAX_SCREENSHOTS` per page. The vendored axe-core asset keeps all violation nodes and limits detail for results the scanner discards, such as passing checks.
 - **Scan budget:** multi-page crawls observe `SCAN_MAX_SECONDS` (default 240 s) between pages and fail cleanly when exceeded.
-- **API read costs:** the dashboard's 2 s poll uses `include_issues=false` (1 row, O(1) payload); the full issue list is fetched only when the issue total changes or the scan terminates.
+- **API read costs:** the dashboard first asks after 0.5 s, then slowly less often, up to every 2 s. This poll uses `include_issues=false` (1 row, O(1) payload); the full issue list is fetched only when the issue total changes or the scan terminates.
 - **DB costs:** crawl-memory lookup is one column-only SELECT, history lists batch their issue-page URLs (constant statement count), and progress publishes append only new issue rows; migration `f075` adds the supporting composite indexes.
 - **Observability:** phase timings are returned per scan and logged as `scan_timing` JSON by the worker; `/metrics` exposes request/duration/issue/queue/rate-limit series and slow scans above `SCAN_SLOW_LOG_SECONDS` get a structured warning.
 - **Protection:** scan and auth endpoints are rate limited in-process (429 + `Retry-After`); scan targets pass SSRF validation with optional private-network blocking.
@@ -1088,7 +1089,7 @@ Configuration is read from environment variables; secrets must not be committed.
 | `CLOUDINARY_URL` | `backend/app/services/scanning/screenshots.py` | Enables hosted screenshot uploads |
 | `CLOUDINARY_SCREENSHOT_FOLDER` | `scanning/screenshots.py` | Cloudinary destination folder |
 | `CLOUDINARY_SCREENSHOT_FALLBACK` | `scanning/screenshots.py` | Allows inline data URL fallback after upload failure |
-| `ENCRYPTION_KEY` | `backend/app/utils/encryption.py` | Encrypts provider API keys stored in preferences |
+| `ENCRYPTION_KEY` | `backend/app/utils/encryption.py` | Encrypts provider API keys stored in preferences. When it is missing or invalid, a public development key is used and the log says so. Values saved with that key stay readable after a real key is set |
 
 ### Performance, reliability and observability knobs
 
@@ -1096,12 +1097,14 @@ Configuration is read from environment variables; secrets must not be committed.
 |---|---|---|---|
 | `SCAN_BROWSER_REUSE_ENABLED` | `true` | `scan_worker.py` | Worker reuses one Chromium across jobs; `false` restores per-scan browser lifecycle |
 | `SCAN_BROWSER_MAX_JOBS` | `250` | `scan_worker.py` | Recycle the reused browser after N jobs (controls memory growth) |
-| `SCAN_RENDER_IDLE_TIMEOUT_MS` | `1500` | `scanning/settings.py` | Network-idle ceiling per page |
-| `SCAN_RENDER_SETTLE_MS` | `100` | `scanning/settings.py` | Extra settle wait after load/network-idle |
-| `SCAN_MAX_SCREENSHOTS` | `10` | `scanning/settings.py` | Maximum unique screenshots captured per page |
+| `SCAN_RENDER_IDLE_TIMEOUT_MS` | `1500` | `scanning/settings.py` | Longest wait for a page that never becomes quiet |
+| `SCAN_RENDER_QUIET_MS` | `500` | `scanning/settings.py` | How long nothing may be added before a page counts as ready |
+| `SCAN_RENDER_SETTLE_MS` | `0` | `scanning/settings.py` | Fixed extra wait for every page |
+| `SCAN_PAGE_CONCURRENCY` | `2` (`1` below 1 GB of memory) | `scanning/settings.py` | Tabs in one multi-page scan, 1-4 |
+| `SCAN_MAX_SCREENSHOTS` | `20` | `scanning/settings.py` | Most element pictures per page |
 | `SCAN_MAX_SECONDS` | `240` | `scanning/settings.py` | Wall-clock budget for a multi-page crawl |
 | `AXE_SCRIPT_PATH` | vendored `backend/app/assets/axe.min.js` | `axe_scanner.py` | Override the axe-core asset path (CDN is fallback only) |
-| `SCAN_ALLOW_PRIVATE_TARGETS` | `true` | `url_utils.py` | Allow private/loopback scan targets; set `false` in production |
+| `SCAN_ALLOW_PRIVATE_TARGETS` | `true` locally, `false` on known hosting services | `url_utils.py` | Allow scans of private addresses. Set `false` on every public server |
 | `DB_POOL_SIZE` | `5` | `db.py` | SQLAlchemy pool size (PostgreSQL only) |
 | `DB_MAX_OVERFLOW` | `10` | `db.py` | Max overflow connections |
 | `DB_POOL_TIMEOUT` | `30` | `db.py` | Seconds to wait for a pooled connection |
@@ -1178,7 +1181,7 @@ Auth.js owns the browser session while FastAPI owns users, backend JWTs, and per
 
 ### Untrusted URL scanning
 
-`backend/app/utils/url_utils.py::validate_public_http_url` rejects non-`http(s)` schemes, URLs with embedded credentials, and URLs longer than 2048 characters. When `SCAN_ALLOW_PRIVATE_TARGETS=false`, it resolves the hostname and rejects non-global addresses, including resolution failures. The default is `true` so local demo/test pages work. The scanner re-validates the final URL only after navigation or fetching, so a private redirect destination can already have been contacted; browser subrequests and DNS rebinding also need protection. Enforce network egress restrictions and see the [security audit](../audits/code-quality-report.md).
+`backend/app/utils/url_utils.py::validate_public_http_url` rejects non-`http(s)` schemes, URLs with embedded credentials, and URLs longer than 2048 characters. When `SCAN_ALLOW_PRIVATE_TARGETS=false`, it resolves the hostname and rejects non-global addresses, including resolution failures. The default allows them on your own computer and blocks them on known hosting services. `open_scan_url` checks every redirect of plain downloads (such as `robots.txt`) before following it. For pages in Chromium, the final URL and the address that really answered are checked afterwards. The result is refused, but the address has then already been contacted. Requests that a page makes itself are not checked either. Enforce network egress restrictions and see the [security audit](../audits/code-quality-report.md).
 
 ### Browser reuse and worker memory
 
@@ -1242,7 +1245,7 @@ The repository is prepared for a split deployment: Next.js on Vercel, plus a Fas
 - Startup: keep the image default command so `backend/start.sh` runs `alembic upgrade head` before Uvicorn
 - Working-tree migration head: `9848b576f076` (MCP account links and rate limits); verify the revision of the actual target database independently.
 - Required production values include `DATABASE_URL`, `AUTH_JWT_SECRET`, `FRONTEND_URL`, and a real `ENCRYPTION_KEY`
-- Recommended production additions: `SCAN_ALLOW_PRIVATE_TARGETS=false`, `METRICS_ENABLED=true`, `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` sized to the provider connection cap
+- Recommended production additions: `SCAN_ALLOW_PRIVATE_TARGETS=false`, the same `OAUTH_PROXY_SECRET` on the website and the API, `METRICS_ENABLED=true`, `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` sized to the provider connection cap
 - Add `CORS_ALLOWED_ORIGIN_REGEX` only when preview domains need access
 
 Do not replace the container command with direct `uvicorn`. That bypasses `backend/start.sh` and can leave the database behind the current migrations.

@@ -1,5 +1,18 @@
 # Implementation Log
 
+## 2026-12-30 - Full project audit and fixes
+
+The whole project was checked, and every problem was written down in the [audit report](../audits/2026-12-30-full-project-audit.md) with its cause, its fix and the results. In short:
+
+- **Scans are faster.** The scanner now waits only until a page is quiet, and it loads the next page while it checks the current one. A single-page scan of the test website went from 5.2 s to 1.4 s, and a 5-page scan from 13.0 s to 5.9 s. The worker opens its browser before the first scan arrives.
+- **Screenshots show only the element.** A small button gives a small picture of that button. Multi-page scans have these pictures too.
+- **More correct results.** Links without text and pages with web components are now reported correctly.
+- **MCP is reliable.** A short problem at the login provider, a sleeping API or clocks that differ a little no longer end the connection. One tool call counts once towards the limit.
+- **Safer.** A password reset ends all sessions, login limits count each visitor on Vercel, login links cannot lead to another website, and missing secrets are reported in the log.
+- **Preferences are honest.** Options that do nothing yet are marked "Coming soon". A loading error can no longer replace your settings with default values.
+
+New settings: `SCAN_PAGE_CONCURRENCY` and `SCAN_RENDER_QUIET_MS`. Changed defaults: `SCAN_MAX_SCREENSHOTS` is 20 and `SCAN_RENDER_SETTLE_MS` is 0. `ENCRYPTION_KEY` and `SCAN_ALLOW_PRIVATE_TARGETS` now reach the containers in both Compose files. There is no new database migration.
+
 ## 2026-12-05 - Smaller issue screenshot crops
 
 Issue screenshots now use a crop of at most 800 × 450 pixels around the visible part of the issue's element. If the element cannot be captured, the scanner uses a centered crop of the viewport. The browser still renders at its original viewport size for accessibility checks.

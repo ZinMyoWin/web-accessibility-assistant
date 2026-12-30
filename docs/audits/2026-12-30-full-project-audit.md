@@ -6,7 +6,7 @@ This file has three parts:
 2. **Bug report**: every problem that was found, what the user sees, and why it happens.
 3. **Fix plan**: how each problem is fixed, in which order, and how the fix is proved.
 
-The last section, [Results](#results), is filled in after the fixes.
+The last section, [Results](#results), shows what was fixed and measured.
 
 ## Words used in this file
 
@@ -53,6 +53,7 @@ The dashboard also adds up to 2 seconds more, because it only asks for the resul
 | A7 | High | A multi-page scan that needs more than 4 minutes loses everything and starts again, up to 3 times. | Reaching the time limit is treated as an error. | Test |
 | A8 | Low | A request delay of `0` becomes 250 ms in the worker. | `0 or 250` gives `250` in Python, because `0` counts as "empty". | Test |
 | A9 | Low | Pages with embedded frames wait for frames that can never answer. | axe-core is only loaded in the main page, but it still asks each frame and waits. | Code |
+| A10 | Medium | The first scan after the worker starts takes 2 to 3 s longer. | The hidden browser was only opened when a scan arrived. This was found in the live run at the end. | Measured, Test |
 
 ### B. Screenshots do not show the element
 
@@ -99,6 +100,7 @@ The dashboard also adds up to 2 seconds more, because it only asks for the resul
 | E7 | Low | The password-reset address has no limit on attempts. | The limit was missing on that one endpoint. | Test |
 | E8 | Medium | A scanned website can put a formula into our CSV report, and Excel runs it. | Text starting with `=`, `+`, `-` or `@` was written unchanged. | Test |
 | E9 | Medium | Google login did not check that Google has verified the email address. | The `email_verified` value was ignored. | Test |
+| E10 | Medium | If `AUTH_JWT_SECRET` is missing, anybody can create a valid login ticket. | A secret that is public in this repository is used without any warning. | Test |
 
 ### F. Interface and other bugs
 
@@ -141,6 +143,7 @@ The order is: what users feel most, then reliability, then safety, then smaller 
 | A7 | Keep the finished pages and complete the scan with them. |
 | A8 | Only use the default when the value is missing. |
 | A9 | Tell axe-core not to ask embedded frames. |
+| A10 | Open the browser while the worker has nothing to do. |
 
 ### Step 2: element screenshots (B) and correct results (C)
 
@@ -169,13 +172,14 @@ The order is: what users feel most, then reliability, then safety, then smaller 
 | ID | Fix |
 | --- | --- |
 | E1 | End all sessions of the user when the password changes. |
-| E2 | Block private addresses by default on known hosting services. Check every redirect and `robots.txt`. Local development stays the same. |
+| E2 | Block private addresses by default on known hosting services. For plain downloads such as `robots.txt`, check every redirect before following it. For pages in Chromium, also check the address that really answered, and refuse the result. Local development stays the same. |
 | E3 | Only allow addresses inside this website. |
 | E4 | Log a clear error and pass the setting in Docker Compose. Keys saved earlier can still be read after a real key is set. |
-| E5 | The website server passes the visitor's address together with the shared secret `OAUTH_PROXY_SECRET`. Without the right secret it is ignored. |
+| E5 | The website server on Vercel passes the visitor's address together with the shared secret `OAUTH_PROXY_SECRET`. Without the right secret it is ignored. Elsewhere, such as in Docker, the shared limit stays, because a visitor could invent the address there. |
 | E6, E7 | Always do the password check, and add the missing limit. |
 | E8 | Put `'` in front of such text, so that Excel shows it as text. |
 | E9 | Refuse a Google profile whose email is not verified. |
+| E10 | Log a clear warning when the API starts. |
 
 ### Step 5: interface and other bugs (F)
 
@@ -191,4 +195,56 @@ Each row in table F gets the direct fix. For F4 the settings stay visible but ar
 
 ## Results
 
-_Filled in after the fixes._
+Every problem in tables A to F is fixed. The three points under "a decision is needed first" are not changed.
+
+### Speed
+
+Measured with the same small website and the same computer as at the start (middle value of 3 runs, browser already open).
+
+| Scan | Before | After | |
+| --- | ---: | ---: | --- |
+| Single page | 5.23 s | **1.40 s** | 3.7 times faster |
+| 5 pages | 13.01 s | **5.89 s** | 2.2 times faster, and now with 45 screenshots instead of 0 |
+
+In the live runs, a single scan took 3 to 4 s from the click to the finished result on the dashboard, and a 5-page scan 8 to 10 s.
+
+These numbers need two notes:
+
+- They depend on how busy the computer is. While other heavy programs were running, the 5-page scan took 7 to 10 s. The reason is that Windows then needs about half a second to start each browser tab.
+- The production worker has less than 1 GB of memory, so it uses one tab at a time. There, a multi-page scan gains from the shorter waits, but not from loading the next page early. The production server itself was not measured.
+
+### Screenshots
+
+The button that gave a 480 × 270 picture now gives a 90 × 37 picture of only the button. This is the same in single-page and multi-page scans.
+
+![Screenshots before and after](images/2026-12-30-screenshots-before-after.png)
+
+![The issue page shows only the button](images/2026-12-30-issue-page.png)
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| Backend tests | 318 passed, 14 of them with real Chromium (260 at the start) |
+| Frontend tests and type check | 207 passed, no type errors (160 tests at the start) |
+| Production build | Works |
+| Playwright browser tests | 16 passed |
+| Live run: real website, API, worker and PostgreSQL | 28 checks passed: sign-up, login errors, single and multi-page scan, screenshots, CSV report, history, preferences, logout, and every workspace page at phone width |
+| Live MCP run with a local login provider | 16 checks passed, including 40 calls at the same time and a login provider that is down for a moment |
+| Database migrations | A new database can go up, two steps down and up again. `alembic check` finds no difference |
+
+### What was not tested
+
+- Real Google sign-in, Auth0, ChatGPT, Cloudinary and AI provider calls. They need real accounts, so they were replaced by local stand-ins or left out.
+- The live servers on Vercel and Render.
+
+### What you need to do on the real servers
+
+| Setting | Where | Why |
+| --- | --- | --- |
+| `ENCRYPTION_KEY` | API | Without it, saved AI keys are protected by a public key (E4). |
+| `AUTH_JWT_SECRET` | API | Must be set to a long random value (E10). |
+| `OAUTH_PROXY_SECRET` | Website and API, same value | Needed for the login limit per visitor (E5) and Google login. |
+| `SCAN_ALLOW_PRIVATE_TARGETS=false` | API and worker | Already the default on Render. Setting it makes the choice clear (E2). |
+
+There is no new database migration.
