@@ -1,5 +1,15 @@
 # Repository Guidelines
 
+## Reminder: go live (not done yet)
+
+The project owner asked every AI tool (Claude, Codex, Antigravity or any other) to give this reminder.
+
+1. At the start of each new session, read `docs/tracking/go-live-checklist.md`.
+2. If a box there is still empty, begin your first reply with a short reminder: say which step is next, and link the file. Then do what the user asked. Remind once per session.
+3. When the user says that a step is done, tick its box. Do not guess, and never ask for or write down a secret value.
+4. Do not merge pull request 7 into `master` before steps 1 and 2 are done, because that updates the live website.
+5. When all boxes are ticked, set the status in the checklist to DONE and delete this section from `AGENTS.md` and `CLAUDE.md`.
+
 ## Project Structure & Module Organization
 
 This repository is a full-stack web accessibility assistant.

@@ -168,6 +168,7 @@ Environment files and their examples are excluded by filename without opening th
 - [docs/superpowers/plans/2026-11-16-codebase-organization.md](<../docs/superpowers/plans/2026-11-16-codebase-organization.md>)
 - [docs/tracking/feature-checklist.md](<../docs/tracking/feature-checklist.md>)
 - [docs/tracking/feature-inventory.md](<../docs/tracking/feature-inventory.md>)
+- [docs/tracking/go-live-checklist.md](<../docs/tracking/go-live-checklist.md>)
 - [docs/tracking/implementation-log.md](<../docs/tracking/implementation-log.md>)
 
 ## frontend (172 files)
