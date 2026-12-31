@@ -127,6 +127,8 @@ def test_axe_tags_for_wcag22aa():
     assert axe_scanner.build_axe_tag_values("wcag22aa") == [
         "wcag2a",
         "wcag2aa",
+        "wcag21a",
+        "wcag21aa",
         "wcag22a",
         "wcag22aa",
         "best-practice",
@@ -138,6 +140,9 @@ def test_axe_tags_for_wcag22aaa_include_all_aaa_tags():
         "wcag2a",
         "wcag2aa",
         "wcag2aaa",
+        "wcag21a",
+        "wcag21aa",
+        "wcag21aaa",
         "wcag22a",
         "wcag22aa",
         "wcag22aaa",
@@ -154,6 +159,7 @@ def test_axe_tags_for_a_only_standards_exclude_aa_tags():
     ]
     assert axe_scanner.build_axe_tag_values("wcag22a") == [
         "wcag2a",
+        "wcag21a",
         "wcag22a",
         "best-practice",
     ]
@@ -241,7 +247,7 @@ def test_run_axe_core_forwards_standard_tags_to_axe(monkeypatch):
     assert '"wcag2aa"' in axe_run_script
     assert '"wcag22a"' in axe_run_script
     assert '"wcag22aa"' in axe_run_script
-    assert '"wcag21aa"' not in axe_run_script
+    assert '"wcag21aa"' in axe_run_script
     assert "best-practice" not in axe_run_script
 
 
