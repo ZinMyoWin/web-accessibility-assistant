@@ -309,6 +309,14 @@ def _scan_multiple_pages(
         preloader.close()
 
 
+def _max_repeated_pages(page_limit: int) -> int:
+    """How many repeated pages a crawl accepts before it stops.
+
+    A repeat is not counted in page_limit, but it costs a full page load.
+    """
+    return max(10, 2 * page_limit)
+
+
 def _crawl_pages(
     url: str,
     options: ScanOptions,
@@ -344,6 +352,7 @@ def _crawl_pages(
     robots_cache: dict[str, RobotFileParser | None] = {}
     root_host = urlparse(root_result.final_url).hostname
     skipped_urls: set[str] = set()
+    repeated_pages = 0
 
     if options.crawl_depth > 1:
         next_queue, _ = _build_next_page_queue(
@@ -440,6 +449,13 @@ def _crawl_pages(
                 scanned_pages=scanned_pages,
                 skipped_urls=skipped_urls,
             )
+            repeated_pages += 1
+            if repeated_pages >= _max_repeated_pages(options.page_limit):
+                logger.warning(
+                    "scan of %s loaded %s repeated pages; finishing with %s page(s)",
+                    url, repeated_pages, len(scanned_pages),
+                )
+                break
             continue
         scanned_pages.append(page_result)
         _publish_queue_state(

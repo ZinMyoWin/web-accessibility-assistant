@@ -194,6 +194,32 @@ def test_multi_page_scan_never_publishes_a_repeated_page(monkeypatch):
     assert published[-1].current_page_url is None
 
 
+def test_multi_page_scan_stops_after_too_many_repeated_pages(monkeypatch):
+    # A repeat uses none of page_limit, so without a cap all 200 links are loaded.
+    links = [f"/private-{number}" for number in range(200)]
+    _fake_redirecting_site(
+        monkeypatch,
+        root_links=links,
+        redirects={
+            f"https://example.com{link}": "https://example.com/login" for link in links
+        },
+    )
+    fake_scan = page_scanner._scan_one_page
+    loaded = []
+
+    def counting_scan(url, options, **kwargs):
+        loaded.append(url)
+        return fake_scan(url, options, **kwargs)
+
+    monkeypatch.setattr(page_scanner, "_scan_one_page", counting_scan)
+
+    result = _scan_fake_site(page_limit=5)
+
+    assert len(loaded) <= 2 + 10
+    assert result.scanned_page_urls == ["https://example.com", "https://example.com/login"]
+    assert result.pages_scanned == 2
+
+
 def test_issue_page_url_and_source_are_assigned():
     issues = [
         ScanIssue(
