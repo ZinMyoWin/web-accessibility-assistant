@@ -122,6 +122,8 @@ The dashboard also adds up to 2 seconds more, because it only asks for the resul
 
 These are not changed, because the right answer depends on what you want.
 
+> **Update:** the first two points are solved in a later change. New accounts confirm their email address, and reset links are emailed. See the [account email guide](../guides/account-emails.md).
+
 - **Same email used with a password and with Google (account linking).** Somebody can sign up with *your* email and a password before you do. If you later use "Continue with Google", you get into that same account, and the other person still knows its password. A full fix needs email confirmation at sign-up, which needs an email service.
 - **Password-reset emails are not sent.** The code only creates the link. It needs an email service too.
 - **`/metrics` is public.** It only shows counts, no personal data. Set `METRICS_ENABLED=false` if you do not use it.

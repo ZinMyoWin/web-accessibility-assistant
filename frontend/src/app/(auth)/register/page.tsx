@@ -1,10 +1,10 @@
 "use client"
 
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import { useId, useState, type FormEvent } from "react"
 import { ArrowRight, Loader2 } from "lucide-react"
 import { AuthAlert } from "@/components/auth/AuthAlert"
+import { CheckEmailNotice } from "@/components/auth/CheckEmailNotice"
 import { GoogleButton } from "@/components/auth/GoogleButton"
 import { PasswordField } from "@/components/auth/PasswordField"
 import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter"
@@ -12,14 +12,12 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { useAuth } from "@/lib/contexts/AuthContext"
+import { signup } from "@/lib/auth"
 import type { RegisterInput } from "@/lib/types/auth"
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export default function RegisterPage() {
-  const router = useRouter()
-  const { signUp, signIn } = useAuth()
   const nameId = useId()
   const emailId = useId()
   const hintId = useId()
@@ -31,6 +29,7 @@ export default function RegisterPage() {
   const [acceptedTerms, setAcceptedTerms] = useState(false)
   const [error, setError] = useState("")
   const [submitting, setSubmitting] = useState(false)
+  const [emailSent, setEmailSent] = useState(false)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -62,10 +61,8 @@ export default function RegisterPage() {
     setSubmitting(true)
     setError("")
     try {
-      await signUp(input.name, input.email, input.password)
-      // Log the new account straight in, then open the dashboard.
-      await signIn(input.email, input.password, true)
-      router.replace("/dashboard")
+      await signup({ name: input.name, email: input.email, password: input.password })
+      setEmailSent(true)
     } catch (caught) {
       setError(
         caught instanceof Error
@@ -75,6 +72,8 @@ export default function RegisterPage() {
       setSubmitting(false)
     }
   }
+
+  if (emailSent) return <CheckEmailNotice email={email} />
 
   return (
     <section className="motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1">

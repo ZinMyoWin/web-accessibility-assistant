@@ -4,7 +4,8 @@ import { authOptions } from "./auth-options"
 
 type Authorize = (credentials: Record<string, string>, request: { headers: Record<string, string> }) => Promise<unknown>
 const { authorize } = (authOptions.providers[0] as unknown as { options: { authorize: Authorize } }).options
-const login = { email: "user@example.com", password: "password123", mode: "login" }
+const login = { email: "user@example.com", password: "password123" }
+const confirm = { verificationToken: "link-token", password: "password123" }
 const fetchMock = vi.fn()
 
 beforeEach(() => vi.stubGlobal("fetch", fetchMock))
@@ -18,7 +19,9 @@ describe("email login", () => {
   it.each([
     [429, login, "rate_limited"],
     [503, login, "unavailable"],
-    [409, { ...login, mode: "signup" }, "email_taken"],
+    [403, login, "email_unconfirmed"],
+    [400, confirm, "link_invalid"],
+    [503, confirm, "unavailable"],
   ])("says what went wrong for status %s", async (status, credentials, code) => {
     fetchMock.mockResolvedValue(new Response("{}", { status }))
     await expect(authorize(credentials, { headers: {} })).rejects.toThrow(code)
@@ -32,6 +35,15 @@ describe("email login", () => {
   it("treats a wrong password as a wrong password", async () => {
     fetchMock.mockResolvedValue(new Response("{}", { status: 401 }))
     await expect(authorize(login, { headers: {} })).resolves.toBeNull()
+  })
+
+  it("sends the link and the password together to confirm an address", async () => {
+    const user = { id: "1", name: "A", email: "a@example.com", created_at: "x" }
+    fetchMock.mockResolvedValue(Response.json({ token: "session", user }))
+
+    await expect(authorize(confirm, { headers: {} })).resolves.toMatchObject({ accessToken: "session" })
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/auth\/verify-email$/)
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ token: "link-token", password: "password123" })
   })
 
   it("passes on the visitor's address only from the trusted host", async () => {

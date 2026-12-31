@@ -80,6 +80,7 @@ def test_auth_signup_login_me_and_logout(monkeypatch):
             email=email,
             password_hash=password_hash,
             created_at=datetime.now(UTC),
+            email_verified_at=None,
         )
         users_by_email[email] = user
         return user
@@ -90,6 +91,9 @@ def test_auth_signup_login_me_and_logout(monkeypatch):
 
     monkeypatch.setattr("app.api.auth.get_user_by_email", lambda _db, email: users_by_email.get(email))
     monkeypatch.setattr("app.api.auth.create_user", fake_create_user)
+    # test_account_emails.py tests the email itself with a real database.
+    monkeypatch.setenv("EMAIL_DELIVERY", "log")
+    monkeypatch.setattr("app.api.auth._send_confirmation_link", lambda _db, _user: None)
     monkeypatch.setattr("app.api.auth.create_user_session", fake_create_user_session)
     monkeypatch.setattr(
         "app.api.auth.create_session_token",
@@ -126,17 +130,18 @@ def test_auth_signup_login_me_and_logout(monkeypatch):
             "password": "password123",
         },
     )
-    login_response = client.post(
-        "/auth/login",
-        json={"email": "user@example.com", "password": "password123"},
-    )
+    credentials = {"email": "user@example.com", "password": "password123"}
+    unconfirmed_login_response = client.post("/auth/login", json=credentials)
+    users_by_email["user@example.com"].email_verified_at = datetime.now(UTC)
+    login_response = client.post("/auth/login", json=credentials)
     token = login_response.json()["token"]
     me_response = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
     logout_response = client.post("/auth/logout", headers={"Authorization": f"Bearer {token}"})
     after_logout_response = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
 
     assert signup_response.status_code == 200
-    assert signup_response.json()["user"]["email"] == "user@example.com"
+    assert "token" not in signup_response.json()
+    assert unconfirmed_login_response.status_code == 403
     assert duplicate_response.status_code == 409
     assert login_response.status_code == 200
     assert me_response.status_code == 200
@@ -191,80 +196,6 @@ def test_auth_google_requires_secret_and_mints_token(monkeypatch):
     assert ok.status_code == 200
     assert ok.json()["token"] == "google-token"
     assert ok.json()["user"]["email"] == "jane@example.com"
-    app.dependency_overrides.clear()
-
-
-def test_auth_forgot_and_reset_password(monkeypatch, capsys):
-    app.dependency_overrides[get_db_session] = lambda: _fake_db()
-    monkeypatch.delenv("PASSWORD_RESET_LOG_LINKS", raising=False)
-
-    user = SimpleNamespace(
-        id=uuid4(),
-        name="Reset User",
-        email="reset@example.com",
-        password_hash="hashed:old",
-        created_at=datetime.now(UTC),
-    )
-    created_tokens: list[str] = []
-    invalidated_users: list[str] = []
-    monkeypatch.setattr(
-        "app.api.auth.get_user_by_email",
-        lambda _db, email: user if email == "reset@example.com" else None,
-    )
-    monkeypatch.setattr(
-        "app.api.auth.generate_reset_token",
-        lambda: ("raw-token", "hashed-token", datetime.now(UTC)),
-    )
-
-    def fake_create_reset_token(_db, *, user, token_hash, expires_at):
-        created_tokens.append(token_hash)
-        return SimpleNamespace(user=user)
-
-    monkeypatch.setattr("app.api.auth.create_password_reset_token", fake_create_reset_token)
-    monkeypatch.setattr("app.api.auth.hash_session_token", lambda token: f"hashed:{token}")
-    monkeypatch.setattr("app.api.auth.hash_password", lambda password: f"hashed:{password}")
-    monkeypatch.setattr(
-        "app.api.auth.invalidate_unused_password_reset_tokens",
-        lambda _db, *, user: invalidated_users.append(user.email) or 1,
-    )
-
-    reset_record = SimpleNamespace(user=user)
-    monkeypatch.setattr(
-        "app.api.auth.get_valid_reset_token",
-        lambda _db, token_hash: reset_record
-        if token_hash == "hashed:valid-token"
-        else None,
-    )
-
-    def fake_update_password(_db, *, user, password_hash):
-        user.password_hash = password_hash
-        return user
-
-    monkeypatch.setattr("app.api.auth.update_user_password", fake_update_password)
-
-    client = TestClient(app)
-
-    known = client.post("/auth/forgot-password", json={"email": "reset@example.com"})
-    unknown = client.post("/auth/forgot-password", json={"email": "ghost@example.com"})
-    bad_reset = client.post(
-        "/auth/reset-password",
-        json={"token": "wrong-token", "password": "newpassword1"},
-    )
-    good_reset = client.post(
-        "/auth/reset-password",
-        json={"token": "valid-token", "password": "newpassword1"},
-    )
-
-    # Both responses are identical so registered emails cannot be probed.
-    assert known.status_code == 200
-    assert unknown.status_code == 200
-    assert known.json() == unknown.json()
-    assert created_tokens == ["hashed-token"]
-    assert invalidated_users == ["reset@example.com", "reset@example.com"]
-    assert "[password-reset]" not in capsys.readouterr().out
-    assert bad_reset.status_code == 400
-    assert good_reset.status_code == 200
-    assert user.password_hash == "hashed:newpassword1"
     app.dependency_overrides.clear()
 
 

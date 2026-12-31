@@ -25,7 +25,7 @@ type AuthContextValue = {
     password: string,
     remember?: boolean
   ) => Promise<void>
-  signUp: (name: string, email: string, password: string) => Promise<void>
+  confirmEmail: (token: string, password: string) => Promise<void>
   signInWithGoogle: (callbackUrl?: string) => Promise<void>
   signOut: () => Promise<void>
 }
@@ -62,7 +62,6 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
     const response = await authSignIn("credentials", {
       email,
       password,
-      mode: "login",
       remember: remember ? "true" : "false",
       redirect: false,
     })
@@ -72,17 +71,17 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  async function signUp(name: string, email: string, password: string) {
+  /** Confirm the address with the emailed link, and log in at the same time. */
+  async function confirmEmail(token: string, password: string) {
     const response = await authSignIn("credentials", {
-      name,
-      email,
+      verificationToken: token,
       password,
-      mode: "signup",
+      remember: "true",
       redirect: false,
     })
 
     if (!response?.ok) {
-      throw new Error(authErrorMessage(response?.error, "Unable to create account. Check your details and try again."))
+      throw new Error(authErrorMessage(response?.error, 'The password is not correct. If you do not know it, use "Forgot password?".'))
     }
   }
 
@@ -108,7 +107,7 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
         user,
         token,
         signIn,
-        signUp,
+        confirmEmail,
         signInWithGoogle,
         signOut,
       }}

@@ -74,7 +74,8 @@ AccessAudit scans a webpage, detects accessibility (WCAG) problems with a mix of
 | JWT access tokens | Implemented | `auth_service.py` | HS256, 7-day TTL, `jti` claim |
 | Server-side session revocation | Implemented | `models/auth.py`, `auth_repository.py` | SHA-256 of `jti` stored; logout revokes; auth requires a live session row |
 | Google sign-in | Implemented | `main.py` `POST /auth/google`, `frontend/src/lib/auth-options.ts`, `components/auth/GoogleButton.tsx` | Env-gated; server-to-server token exchange guarded by `X-OAuth-Proxy-Secret`; returns 503 when unconfigured |
-| Password reset (forgot/reset) | Implemented (no email delivery) | `main.py` `/auth/forgot-password`, `/auth/reset-password`, migration `f071` | Hashed reset tokens with TTL; reset link is logged locally when `PASSWORD_RESET_LOG_LINKS=true` |
+| Email confirmation | Implemented | `api/auth.py` `/auth/verify-email`, `email_service.py`, migration `f077` | Needs the emailed link and the password; links work for 24 h; old accounts confirm at their next login |
+| Password reset (forgot/reset) | Implemented | `api/auth.py` `/auth/forgot-password`, `/auth/reset-password`, migration `f071` | Hashed reset tokens, 1 h; emailed through Brevo, or printed with `EMAIL_DELIVERY=log` |
 | Auth.js credentials session | Implemented | `frontend/src/lib/auth-options.ts`, `lib/contexts/AuthContext.tsx` | Remember-me controls 12 h vs 7 days; bearer token forwarded to the backend API |
 | Route protection | Implemented | `frontend/src/middleware.ts`, `DashboardShell.tsx` | Middleware guard + client-side fallback redirect to `/login` |
 | Per-user data scoping | Implemented | repositories | Scans, issues, preferences, suggestions scoped by `user_id`; cross-user access returns 404 |
@@ -178,7 +179,7 @@ AccessAudit scans a webpage, detects accessibility (WCAG) problems with a mix of
 | Gap | Type | Impact |
 |---|---|---|
 | Theme, density, high-contrast stored but unused | Scaffold | Preferences UI promises behavior that does not happen |
-| Email notification fields and reset email delivery | Scaffold | No transport (password reset logs links locally) |
+| Email notification fields | Scaffold | Account emails are sent, scan notifications are not |
 | Single-scan delete, mark-resolved, per-issue auto-fix | Planned | Data-management and remediation depth |
 | Conversational remediation assistant | Planned | Explicit roadmap item |
 | Coverage reporting/thresholds and lint gate | Planned | Quality tooling depth |
@@ -209,12 +210,13 @@ AccessAudit scans a webpage, detects accessibility (WCAG) problems with a mix of
 | GET | `/test/page-bad` | — | Deterministic broken demo page |
 | GET | `/test/page-js-rendered` | — | JS-injected violations demo |
 | POST | `/scan/page` | Bearer | Run single/multi-page scan (fields optional; preference fallback) |
-| POST | `/auth/signup` | — | Create account + session |
+| POST | `/auth/signup` | — | Create an unconfirmed account and email a link |
+| POST | `/auth/verify-email` | — | Confirm the address with link + password, create session |
 | POST | `/auth/login` | — | Credentials login |
 | GET | `/auth/me` | Bearer | Current user |
 | POST | `/auth/logout` | Bearer | Revoke session |
 | POST | `/auth/google` | Proxy secret | Exchange Google profile for backend session |
-| POST | `/auth/forgot-password` | — | Issue reset token/link |
+| POST | `/auth/forgot-password` | — | Email a reset link |
 | POST | `/auth/reset-password` | — | Consume reset token |
 | GET | `/scans` | Bearer | Paginated scan history (status/mode/text filters) |
 | GET | `/scans/{scan_id}` | Bearer | Scan detail with issues; `include_issues=false` returns status/summary only (lightweight polling) |
@@ -232,7 +234,7 @@ AccessAudit scans a webpage, detects accessibility (WCAG) problems with a mix of
 
 ## Appendix B — Frontend page routes
 
-`/`, `/about`, `/login`, `/register`, `/forgot-password`, `/reset-password`, `/signup` (legacy), `/dashboard`, `/issues`, `/scan-history`, `/reports`, `/preferences`, plus `/api/auth/[...nextauth]`.
+`/`, `/about`, `/login`, `/register`, `/forgot-password`, `/reset-password`, `/signup` (legacy), `/dashboard`, `/issues`, `/scan-history`, `/reports`, `/preferences`, plus `/api/auth/[...nextauth]` and `/api/account/[action]`.
 
 ## Appendix C — Database tables (7)
 

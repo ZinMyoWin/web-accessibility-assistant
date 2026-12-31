@@ -134,10 +134,12 @@ Current status:
 - frontend source is organized under `frontend/src/`
 - `/` renders the unauthenticated public marketing landing page
 - `/dashboard` renders the authenticated home dashboard scan flow
-- public login and register pages share the `(auth)` route group layout (`/login`, `/register`, `/forgot-password`, `/reset-password`)
+- public login and register pages share the `(auth)` route group layout (`/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`)
 - login/register submit through Auth.js credentials with client validation, loading/disabled states, inline errors, "remember me" session lifetime, and terms gating on register
 - Google sign-in is scaffolded end to end (Auth.js GoogleProvider, env-gated) and exchanges the verified profile for a backend token via `POST /auth/google`; requires `GOOGLE_CLIENT_ID/SECRET` and a shared `OAUTH_PROXY_SECRET`
-- password reset is scaffolded (`/auth/forgot-password` issues a single-use token and invalidates older unused tokens, `/auth/reset-password` updates the password and invalidates remaining unused tokens); email delivery is not yet wired, and reset-link logging is disabled unless `PASSWORD_RESET_LOG_LINKS=true` is set for local development
+- sign-up saves an unconfirmed account and emails a link; `/verify-email` needs that link **and** the password before it confirms the address and logs in; a login of an unconfirmed account sends a new link
+- Google sign-in or a password reset on an unconfirmed account takes it over safely: scans stay, but the old password, sessions, unused links, ChatGPT link, saved AI key and notification address are removed
+- password reset emails a single-use link; account emails go through Brevo or, in local mode, only to the API log (see the [account email guide](../guides/account-emails.md))
 - dashboard routes are guarded by Auth.js middleware and the client dashboard shell for anonymous users
 - Auth.js manages the frontend session and stores the backend bearer token in its JWT session for API calls
 - home dashboard scan flow is implemented
@@ -258,6 +260,7 @@ Current routes:
 - `GET /health`
 - `GET /metrics`
 - `POST /auth/signup`
+- `POST /auth/verify-email`
 - `POST /auth/login`
 - `POST /auth/google`
 - `POST /auth/forgot-password`
@@ -415,7 +418,7 @@ Current responsibilities:
 
 ### `backend/app/services/rate_limit.py`
 
-In-process token-bucket rate limiter for `POST /scan/page` (per authenticated user) and `/auth/signup`, `/auth/login`, `/auth/forgot-password`, `/auth/reset-password` (per visitor). On Vercel, the website sends the visitor's address together with `OAUTH_PROXY_SECRET`. The API ignores an address that comes without this secret, because anybody can write such a header.
+In-process token-bucket rate limiter for `POST /scan/page` (per authenticated user) and `/auth/signup`, `/auth/login`, `/auth/verify-email`, `/auth/forgot-password`, `/auth/reset-password` (per visitor on Vercel). The browser sends these forms to the website server, not to the API: login and email confirmation through Auth.js, the other three through `frontend/src/app/api/account/[action]/route.ts`. On Vercel, the website server adds the visitor's address together with `OAUTH_PROXY_SECRET`. The API ignores an address that comes without this secret, because anybody can write such a header. Outside Vercel, or when the secret is not set on both sides, all visitors share the limit of the website server.
 
 Current responsibilities:
 
@@ -519,7 +522,7 @@ Contains database migration files.
 Current responsibility:
 
 - create and track the PostgreSQL schema for saved scans, issues, preferences, users, sessions, password reset tokens, user ownership fields, notification preferences, scan cancellation, repair suggestions, and scan-performance indexes
-- 18 revisions in the working tree with a single linear head `9848b576f076` (`...f072` notification preferences, `...f073` scan cancel request flag, `...f074` default WCAG standard `wcag21aa`, `...f075` performance indexes, and `...f076` MCP account links and rate limits). The f076 file was uncommitted when the audit started; this does not establish the revision of any deployed database.
+- 19 revisions in the working tree with a single linear head `9848b576f077` (`...f072` notification preferences, `...f073` scan cancel request flag, `...f074` default WCAG standard `wcag21aa`, `...f075` performance indexes, `...f076` MCP account links and rate limits, and `...f077` confirmed email addresses and their links). This does not establish the revision of any deployed database.
 - the f075 indexes are `ix_scan_runs_user_id_started_at`, `ix_scan_runs_status_started_at` (worker claim), `ix_scan_runs_status_heartbeat_at` (stale recovery), and `ix_scan_issues_scan_run_id_position` (ordered issue loads); they are non-unique and additive
 
 Production startup rule:
@@ -1066,11 +1069,11 @@ Configuration is read from environment variables; secrets must not be committed.
 | Variable | Used By | Meaning |
 |---|---|---|
 | `NEXT_PUBLIC_API_BASE_URL` | `frontend/src/lib/api.ts` | Browser-facing FastAPI URL |
-| `AUTH_API_BASE_URL` | `frontend/src/lib/auth-options.ts` | Server-side FastAPI URL used by Auth.js |
+| `AUTH_API_BASE_URL` | `frontend/src/lib/api-server.ts` | Server-side FastAPI URL used by Auth.js and by the sign-up and password forms |
 | `AUTH_SECRET` | Auth.js | Signs the frontend session JWT |
 | `NEXTAUTH_URL` | Auth.js | Public frontend base URL |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `auth-options.ts` | Enable Google sign-in when both are set |
-| `OAUTH_PROXY_SECRET` | frontend and backend | Authenticates the trusted server-to-server `/auth/google` exchange |
+| `OAUTH_PROXY_SECRET` | frontend and backend | Authenticates the trusted server-to-server `/auth/google` exchange, and the visitor address used for the auth rate limit |
 
 ### Backend and worker
 
@@ -1084,8 +1087,9 @@ Configuration is read from environment variables; secrets must not be committed.
 | `SCAN_WORKER_REPLICAS` | `docker-compose.yml` | Number of scan-worker containers (default 1) |
 | `SCAN_WORKER_STALE_AFTER_SECONDS` | `backend/app/config.py` | Heartbeat age at which the API or worker can recover an expired claim (default 300s) |
 | `SCAN_WORKER_ID` | `backend/app/scan_worker.py` | Optional explicit worker identifier |
-| `FRONTEND_BASE_URL` | `backend/app/api/auth.py` | Base URL used to build reset links |
-| `PASSWORD_RESET_LOG_LINKS` | `backend/app/config.py` | Local-only switch for printing reset links |
+| `FRONTEND_BASE_URL` | `backend/app/services/email_service.py` | Website address in emailed links. Falls back to `FRONTEND_URL` |
+| `EMAIL_DELIVERY` | `backend/app/services/email_service.py` | `brevo` sends, `log` prints (local only), `off` (default) does neither and stops sign-up |
+| `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME` | `backend/app/services/email_service.py` | Brevo key and sender |
 | `CLOUDINARY_URL` | `backend/app/services/scanning/screenshots.py` | Enables hosted screenshot uploads |
 | `CLOUDINARY_SCREENSHOT_FOLDER` | `scanning/screenshots.py` | Cloudinary destination folder |
 | `CLOUDINARY_SCREENSHOT_FALLBACK` | `scanning/screenshots.py` | Allows inline data URL fallback after upload failure |
@@ -1243,8 +1247,8 @@ The repository is prepared for a split deployment: Next.js on Vercel, plus a Fas
 - Dockerfile: `backend/Dockerfile`
 - Health check: `/health`
 - Startup: keep the image default command so `backend/start.sh` runs `alembic upgrade head` before Uvicorn
-- Working-tree migration head: `9848b576f076` (MCP account links and rate limits); verify the revision of the actual target database independently.
-- Required production values include `DATABASE_URL`, `AUTH_JWT_SECRET`, `FRONTEND_URL`, and a real `ENCRYPTION_KEY`
+- Working-tree migration head: `9848b576f077` (confirmed email addresses); verify the revision of the actual target database independently.
+- Required production values include `DATABASE_URL`, `AUTH_JWT_SECRET`, `FRONTEND_URL`, a real `ENCRYPTION_KEY`, and the [email settings](../guides/account-emails.md): `EMAIL_DELIVERY=brevo`, `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS`, `FRONTEND_BASE_URL`
 - Recommended production additions: `SCAN_ALLOW_PRIVATE_TARGETS=false`, the same `OAUTH_PROXY_SECRET` on the website and the API, `METRICS_ENABLED=true`, `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` sized to the provider connection cap
 - Add `CORS_ALLOWED_ORIGIN_REGEX` only when preview domains need access
 
@@ -1266,7 +1270,8 @@ Do not replace the container command with direct `uvicorn`. That bypasses `backe
 - `AUTH_API_BASE_URL`: backend URL reachable from the Vercel server runtime
 - `AUTH_SECRET`: stable frontend session secret
 - `NEXTAUTH_URL`: deployed frontend URL
-- Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and matching `OAUTH_PROXY_SECRET` only when Google sign-in is enabled
+- Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` only when Google sign-in is enabled
+- Always set `OAUTH_PROXY_SECRET`, with the same value as on the API. The API needs it to count sign-up, login and password attempts per visitor
 
 ### Deployment verification
 
@@ -1277,7 +1282,7 @@ After deployment:
 3. Register/login through the deployed frontend.
 4. Run a scan and confirm it moves from queued to complete.
 5. Open the saved report and confirm screenshots use hosted URLs when Cloudinary is configured.
-6. Keep `PASSWORD_RESET_LOG_LINKS=false`; password reset is not production-complete until transactional email is added.
+6. Sign up with a real address and check that the confirmation and reset emails arrive.
 
 Formal hosted verification evidence is still marked incomplete in `../tracking/feature-checklist.md`.
 
@@ -1285,7 +1290,7 @@ Formal hosted verification evidence is still marked incomplete in `../tracking/f
 
 - Are the production Render/Vercel environments configured with all required auth, encryption, Cloudinary, and OAuth secrets?
 - Has each intended deployed database applied the appropriate Alembic head, including `9848b576f076` if using this MCP implementation?
-- What transactional email provider will deliver password reset links and future scan notifications?
+- Which part of the app should send future scan notifications? Account emails already use Brevo.
 - Should production add network-egress policy or DNS pinning to harden the remaining DNS-rebinding SSRF risk?
 - Should the empty root `database/` directory be removed or used for database assets?
 - Should the Playwright suite grow a seeded-backend mode that exercises the worker and database instead of only mocked API responses?

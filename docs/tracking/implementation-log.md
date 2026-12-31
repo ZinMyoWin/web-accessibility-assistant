@@ -1,5 +1,26 @@
 # Implementation Log
 
+## 2026-12-31 - Account emails: three fixes after the review
+
+- **A failed reset email costs nothing.** Before, the new link was saved and older links were ended before the email was sent. After four failed emails nothing was sent anymore, and the link that did arrive was dead. Now a link whose email failed is deleted, and older links end only after a new email was sent.
+- **The limit of 5 reset emails also holds for requests at the same moment.** Before, 20 requests at once could send more than 5 emails, because they all counted before any of them had saved its link. Now they count one after the other (a lock on the user's row).
+- **"Forgot password?" is honest.** When the email settings are missing, it answers 503 "We cannot send emails right now" for every address. Before, it said that a link was sent.
+- **Sign-up counts per visitor again.** Sign-up, "Forgot password?" and "choose a new password" now go through the website server (`/api/account/...`), like login. It tells the API who the visitor is, so one person cannot use up the limit of everybody. This works on Vercel, with the same `OAUTH_PROXY_SECRET` on both sides. Elsewhere, such as in Docker, all visitors share one limit.
+
+There is no new setting and no new migration. The [account email guide](../guides/account-emails.md) explains the details.
+
+## 2026-12-30 - Account emails and confirmed addresses
+
+This solves the two email problems that the audit left open. The full story, with examples and setup steps, is in the [account email guide](../guides/account-emails.md).
+
+- **Reset links are emailed.** Before, the link was created but nobody received it.
+- **New accounts confirm their address.** Sign-up sends a link. The page behind it also asks for the password, so an accidental click cannot confirm a stranger's account.
+- **Old accounts confirm at their next password login.** Nothing is deleted.
+- **Google sign-in is safe.** On an unconfirmed account, the Google user keeps the scans, and every way back in for the person who made it is removed.
+- **Safe local mode.** `EMAIL_DELIVERY=log` prints the email and sends nothing. On a hosting service this mode is refused, because working links would end up in the log.
+
+New settings: `EMAIL_DELIVERY`, `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME`. `PASSWORD_RESET_LOG_LINKS` is removed; use `EMAIL_DELIVERY=log`. New migration: `9848b576f077`. Set the email settings **before** you deploy, because sign-up stops without them.
+
 ## 2026-12-30 - Full project audit and fixes
 
 The whole project was checked, and every problem was written down in the [audit report](../audits/2026-12-30-full-project-audit.md) with its cause, its fix and the results. In short:

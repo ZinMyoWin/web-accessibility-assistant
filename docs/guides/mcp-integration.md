@@ -248,6 +248,8 @@ cd backend
 .\venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
+If you sign in with Google, or reset your password, on an account whose email address was never confirmed, its ChatGPT link is removed. Somebody else may have made that link. Link it again in Preferences. See [account emails](account-emails.md).
+
 Migration `9848b576f076` adds `mcp_account_links` and `mcp_rate_limits`; it does
 not modify existing users or scan data. Downgrading it removes identity bindings
 and rate counters. Configure the backend environment before starting the process.
