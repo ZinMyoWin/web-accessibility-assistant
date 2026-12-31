@@ -88,7 +88,7 @@ export function PagesPrintView({ pagesData }: { pagesData: ReportPageRow[] }) {
   return (
     <section aria-labelledby="print-pages-heading" className="hidden print:block">
       {/* On paper, a heading must not be alone at the bottom of a sheet. */}
-      <div className="break-after-avoid px-5 py-4">
+      <div className="break-inside-avoid break-after-avoid px-5 py-4">
         <h2 id="print-pages-heading" className="text-sm font-medium text-foreground">
           Pages in this scan
         </h2>
@@ -106,7 +106,7 @@ export function PagesPrintView({ pagesData }: { pagesData: ReportPageRow[] }) {
 function PageIssues({ page }: { page: ReportPageRow }) {
   return (
     <div className="p-5 sm:p-6">
-      <div className="mb-4 flex break-after-avoid flex-col gap-3 border-b border-border pb-4 md:flex-row md:items-start md:justify-between">
+      <div className="mb-4 flex break-inside-avoid break-after-avoid flex-col gap-3 border-b border-border pb-4 md:flex-row md:items-start md:justify-between">
         <div className="min-w-0">
           <div className="mb-2 flex items-center gap-2">
             <PageStatusBadge page={page} />
