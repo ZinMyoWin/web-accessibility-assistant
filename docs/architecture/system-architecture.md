@@ -418,11 +418,11 @@ Current responsibilities:
 
 ### `backend/app/services/rate_limit.py`
 
-In-process token-bucket rate limiter for `POST /scan/page` (per authenticated user) and `/auth/signup`, `/auth/login`, `/auth/verify-email`, `/auth/forgot-password`, `/auth/reset-password` (per visitor on Vercel). The browser sends these forms to the website server, not to the API: login and email confirmation through Auth.js, the other three through `frontend/src/app/api/account/[action]/route.ts`. On Vercel, the website server adds the visitor's address together with `OAUTH_PROXY_SECRET`. The API ignores an address that comes without this secret, because anybody can write such a header. Outside Vercel, or when the secret is not set on both sides, all visitors share the limit of the website server.
+In-process token-bucket rate limiter for `POST /scan/page` (per authenticated user), AI repair generation (per authenticated user) and `/auth/signup`, `/auth/login`, `/auth/verify-email`, `/auth/forgot-password`, `/auth/reset-password` (per visitor on Vercel). The browser sends these forms to the website server, not to the API: login and email confirmation through Auth.js, the other three through `frontend/src/app/api/account/[action]/route.ts`. On Vercel, the website server adds the visitor's address together with `OAUTH_PROXY_SECRET`. The API ignores an address that comes without this secret, because anybody can write such a header. Outside Vercel, or when the secret is not set on both sides, all visitors share the limit of the website server.
 
 Current responsibilities:
 
-- env knobs `RATE_LIMIT_ENABLED` (default true), `RATE_LIMIT_SCAN_PER_MINUTE` (default 30), `RATE_LIMIT_AUTH_PER_MINUTE` (default 10)
+- env knobs `RATE_LIMIT_ENABLED` (default true), `RATE_LIMIT_SCAN_PER_MINUTE` (default 30), `RATE_LIMIT_REPAIR_PER_MINUTE` (default 10; only requests that call the AI count), `RATE_LIMIT_AUTH_PER_MINUTE` (default 10)
 - return HTTP 429 with a `Retry-After` header and a scope-specific detail message
 - prune idle buckets; buckets are per process, so horizontally scaled deployments need a shared store (e.g. Redis) or ingress-level limits
 
@@ -972,6 +972,8 @@ Purpose:
 - generate one AI repair suggestion for the selected issue group
 - persist the suggestion by authenticated user, scan, and group key
 - return the saved suggestion on repeat calls unless forced regeneration is added by a future UI flow
+- give the database connection back during the AI call, then read the scan again (404 if it was deleted meanwhile)
+- limit real AI calls per user (`RATE_LIMIT_REPAIR_PER_MINUTE`, HTTP 429 with `Retry-After`)
 
 ### `POST /scans/{scan_id}/cancel`
 
@@ -1116,6 +1118,7 @@ Configuration is read from environment variables; secrets must not be committed.
 | `DB_POOL_PRE_PING` | `true` | `db.py` | Validate pooled connections before use |
 | `RATE_LIMIT_ENABLED` | `true` | `rate_limit.py` | Master switch for the in-process token-bucket limiter |
 | `RATE_LIMIT_SCAN_PER_MINUTE` | `30` | `api/dependencies.py` | Per-authenticated-user scan limit |
+| `RATE_LIMIT_REPAIR_PER_MINUTE` | `10` | `api/dependencies.py` | Per-authenticated-user limit for AI repair generation |
 | `RATE_LIMIT_AUTH_PER_MINUTE` | `10` | `api/dependencies.py` | Per-client-IP auth limit |
 | `METRICS_ENABLED` | `true` | `api/system.py` | Expose `GET /metrics` (404 when false) |
 | `SCAN_SLOW_LOG_SECONDS` | `10` | `metrics.py` | Emit a structured slow-scan log line above this duration |

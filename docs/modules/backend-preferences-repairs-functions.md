@@ -70,7 +70,8 @@ The route fetches the owned scan, then calls `list_repair_suggestion_groups`. Th
 1. Fetch the owned scan and use `get_repair_suggestion_group` to locate the computed group; return HTTP 404 if absent.
 2. Query an existing suggestion for user, scan and group. If found and `force` is false, return it immediately, without checking the current provider key or making an AI request.
 3. Otherwise load preferences, normalize the selected provider, resolve the model, and decrypt the stored key. If decryption yields no key, return HTTP 400.
-4. Call `generate_grouped_repair_suggestion`. A `RepairSuggestionGenerationError` becomes HTTP 502 with its message. On success, `save_repair_suggestion` inserts or updates the group result, commits, refreshes and returns it through `to_repair_suggestion_response`.
+4. Check the per-user repair limit (`RATE_LIMIT_REPAIR_PER_MINUTE`, default 10; over it gives HTTP 429 with `Retry-After`). Then close the database session, so no connection is held while the AI works (up to 45 seconds).
+5. Call `generate_grouped_repair_suggestion`. A `RepairSuggestionGenerationError` becomes HTTP 502 with its message. On success, read the owned scan again (HTTP 404 if it was deleted meanwhile); then `save_repair_suggestion` inserts or updates the group result, commits, refreshes and returns it through `to_repair_suggestion_response`.
 
 Generation has external cost, sends data to the provider and can fail independently of the database. Two simultaneous requests can both proceed past the existing-suggestion check; the model has a uniqueness constraint on user, scan and group, but the route does not implement a single-flight or conflict-retry mechanism. Do not assume `force` is a harmless read: it can make another provider request and overwrite the saved content.
 
