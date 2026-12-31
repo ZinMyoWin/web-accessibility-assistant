@@ -11,6 +11,7 @@ import {
 import { API, EMPTY_SUMMARY } from "@/components/home/constants"
 import type { ScanResponse } from "@/components/home/types"
 import { authHeaders } from "@/lib/api"
+import { getApiErrorMessage } from "@/lib/api-error"
 import { useAuth } from "@/lib/contexts/AuthContext"
 import type { AppPreferences } from "@/lib/contexts/PreferencesContext"
 import {
@@ -26,12 +27,9 @@ import {
   removeScanQueuePage,
   type SavedScanDetail,
 } from "@/lib/saved-scans"
+import { normalizeWebsiteUrl } from "@/lib/website-url"
 
 export { ScanCancelledError } from "@/lib/scan-polling"
-
-type ScanErrorBody = {
-  detail?: string
-}
 
 export type DashboardScanPreferences = Pick<
   AppPreferences,
@@ -110,6 +108,9 @@ export function useDashboardScan() {
       return
     }
 
+    // Show the completed address, so the user sees what is scanned.
+    const address = normalizeWebsiteUrl(url)
+    setUrl(address)
     setIsScanning(true)
     setError("")
     setResult(null)
@@ -129,7 +130,7 @@ export function useDashboardScan() {
         signal: controller.signal,
         headers: authHeaders(token, { "Content-Type": "application/json" }),
         body: JSON.stringify({
-          url,
+          url: address,
           mode,
           page_limit: Math.min(preferences.default_page_limit, SYNC_CRAWL_PAGE_LIMIT),
           crawl_depth: preferences.crawl_depth,
@@ -143,8 +144,7 @@ export function useDashboardScan() {
       })
 
       if (!response.ok) {
-        const body = (await response.json()) as ScanErrorBody
-        throw new Error(body.detail || "Scan request failed.")
+        throw new Error(await getApiErrorMessage(response, "Scan request failed."))
       }
 
       const data = (await response.json()) as ScanResponse

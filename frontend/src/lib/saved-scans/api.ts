@@ -1,4 +1,5 @@
 import { API_BASE_URL, authHeaders } from "@/lib/api"
+import { getApiErrorMessage } from "@/lib/api-error"
 import type {
   SavedScanListResponse,
   SavedScanDetail,
@@ -9,10 +10,6 @@ import type {
   RepairSuggestionBundle,
   FetchSavedScanOptions,
 } from "./types"
-
-type ApiErrorBody = {
-  detail?: string
-}
 
 export async function fetchSavedScans(
   token: string,
@@ -135,15 +132,6 @@ export async function fetchRepairSuggestionBundle(
   }
 
   return (await response.json()) as RepairSuggestionBundle
-}
-
-async function getApiErrorMessage(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as ApiErrorBody
-    return body.detail || "Request failed."
-  } catch {
-    return "Request failed."
-  }
 }
 
 export async function removeScanQueuePage(

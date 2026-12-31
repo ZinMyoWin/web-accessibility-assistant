@@ -457,3 +457,53 @@ describe("useDashboardScan cancel", () => {
     expect(requestKinds().at(-1)).toBe("full")
   })
 })
+
+describe("useDashboardScan address and request errors", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.clearAllMocks()
+  })
+
+  async function scanAddress(address: string, response: Response) {
+    const fetchMock = vi.fn().mockResolvedValue(response)
+    vi.stubGlobal("fetch", fetchMock)
+    const { result } = renderHook(() => useDashboardScan())
+    act(() => result.current.setUrl(address))
+    await act(async () => result.current.handleScan("single", preferences))
+    return { result, fetchMock }
+  }
+
+  it("adds https:// to the request and shows it in the field", async () => {
+    const { result, fetchMock } = await scanAddress(
+      "example.com",
+      Response.json({ ...queuedScanResponse, status: "complete" })
+    )
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).url).toBe("https://example.com")
+    expect(result.current.url).toBe("https://example.com")
+  })
+
+  it("shows a sentence when the API rejects the address with a list", async () => {
+    const { result } = await scanAddress(
+      "not a website",
+      Response.json(
+        { detail: [{ type: "url_parsing", loc: ["body", "url"], msg: "Input should be a valid URL" }] },
+        { status: 422 }
+      )
+    )
+
+    expect(result.current.error).toBe("Enter a valid website address, for example https://example.com.")
+    expect(result.current.error).not.toContain("[object Object]")
+  })
+
+  it("says the server is not available when a proxy answers with a page", async () => {
+    const { result } = await scanAddress(
+      "example.com",
+      new Response("<html>Bad gateway</html>", { status: 502 })
+    )
+
+    expect(result.current.error).toBe(
+      "The server is not available right now. It may be starting up. Try again in a minute."
+    )
+  })
+})
