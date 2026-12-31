@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 
-import { PagesTab } from "@/components/reports/PagesTab"
+import { PagesPrintView, PagesTab } from "@/components/reports/PagesTab"
 import { mapSavedScanToReportData } from "@/lib/saved-scans"
 import { makeSavedScanDetail } from "@/test/saved-scan-fixtures"
 
@@ -31,6 +31,42 @@ describe("PagesTab", () => {
 
   it("shows an empty state when no page data is available", () => {
     render(<PagesTab pagesData={[]} />)
+
+    expect(
+      screen.getByText("No page-level scan data is available for this report.")
+    ).toBeInTheDocument()
+  })
+})
+
+describe("PagesPrintView", () => {
+  it("shows the problems of all pages without a click, on paper only", () => {
+    const [issue] = makeSavedScanDetail().issues
+    const report = mapSavedScanToReportData(
+      makeSavedScanDetail({
+        scanned_page_urls: ["https://example.com/a", "https://example.com/b", "https://example.com/c"],
+        skipped_page_urls: ["https://example.com/old"],
+        issues: ["a", "b", "c"].map((name) => ({
+          ...issue,
+          message: `Problem on page ${name}`,
+          page_url: `https://example.com/${name}`,
+        })),
+      })
+    )
+
+    render(<PagesPrintView pagesData={report.pagesData} />)
+
+    expect(screen.getByRole("region", { name: "Pages in this scan" })).toHaveClass("hidden", "print:block")
+    expect(screen.getByRole("heading", { level: 2, name: "Pages in this scan" })).toBeInTheDocument()
+    expect(screen.getByText(/3 scanned · 1 skipped/)).toBeInTheDocument()
+    for (const name of ["a", "b", "c"]) {
+      expect(screen.getByText(`Problem on page ${name}`)).toBeInTheDocument()
+    }
+    expect(screen.getByRole("heading", { name: "https://example.com/old" })).toBeInTheDocument()
+    expect(screen.getByText(/already scanned on the same domain/)).toBeInTheDocument()
+  })
+
+  it("shows the empty state when no page data is available", () => {
+    render(<PagesPrintView pagesData={[]} />)
 
     expect(
       screen.getByText("No page-level scan data is available for this report.")

@@ -5,20 +5,23 @@ import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import type { ReportPageRow } from "@/lib/saved-scans"
 
+const NO_PAGES_TEXT = "No page-level scan data is available for this report."
+
+function pageCountsText(pagesData: ReportPageRow[]) {
+  const scanned = pagesData.filter((page) => page.status === "pass" || page.status === "issues").length
+  const skipped = pagesData.filter((page) => page.status === "skipped").length
+  return `${scanned} scanned · ${skipped} skipped`
+}
+
 export function PagesTab({ pagesData }: { pagesData: ReportPageRow[] }) {
   const [selectedUrl, setSelectedUrl] = useState<string | null>(pagesData[0]?.url ?? null)
   const selectedPage = useMemo(() => {
     return pagesData.find((page) => page.url === selectedUrl) ?? pagesData[0] ?? null
   }, [pagesData, selectedUrl])
 
-  const scannedCount = pagesData.filter((page) => page.status === "pass" || page.status === "issues").length
-  const skippedCount = pagesData.filter((page) => page.status === "skipped").length
-
   if (pagesData.length === 0) {
     return (
-      <div className="p-6 text-sm text-muted-foreground">
-        No page-level scan data is available for this report.
-      </div>
+      <div className="p-6 text-sm text-muted-foreground">{NO_PAGES_TEXT}</div>
     )
   }
 
@@ -27,11 +30,9 @@ export function PagesTab({ pagesData }: { pagesData: ReportPageRow[] }) {
       <aside className="flex min-w-0 flex-col border-b border-border bg-background/50 xl:border-b-0 xl:border-r">
         <div className="shrink-0 border-b border-border px-5 py-4">
           <div className="text-sm font-medium text-foreground">Pages in this scan</div>
-          <div className="mt-1 text-xs text-muted-foreground">
-            {scannedCount} scanned · {skippedCount} skipped
-          </div>
+          <div className="mt-1 text-xs text-muted-foreground">{pageCountsText(pagesData)}</div>
         </div>
-        <div className="max-h-[420px] overflow-y-auto lg:max-h-[680px] print:max-h-none print:overflow-visible">
+        <div className="max-h-[420px] overflow-y-auto lg:max-h-[680px]">
           <div className="p-3">
             {pagesData.map((page) => (
               <button
@@ -72,13 +73,32 @@ export function PagesTab({ pagesData }: { pagesData: ReportPageRow[] }) {
       </aside>
 
       <section className="min-w-0">
-        {selectedPage && <SelectedPageIssues page={selectedPage} />}
+        {selectedPage && <PageIssues page={selectedPage} />}
       </section>
     </div>
   )
 }
 
-function SelectedPageIssues({ page }: { page: ReportPageRow }) {
+// Paper cannot be clicked, so Print and PDF need every page, not only the selected one.
+export function PagesPrintView({ pagesData }: { pagesData: ReportPageRow[] }) {
+  return (
+    <section aria-labelledby="print-pages-heading" className="hidden print:block">
+      <div className="px-5 py-4">
+        <h2 id="print-pages-heading" className="text-sm font-medium text-foreground">
+          Pages in this scan
+        </h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {pagesData.length === 0 ? NO_PAGES_TEXT : pageCountsText(pagesData)}
+        </p>
+      </div>
+      {pagesData.map((page) => (
+        <PageIssues key={`${page.status}-${page.url || "Page URL not recorded"}`} page={page} />
+      ))}
+    </section>
+  )
+}
+
+function PageIssues({ page }: { page: ReportPageRow }) {
   return (
     <div className="p-5 sm:p-6">
       <div className="mb-4 flex flex-col gap-3 border-b border-border pb-4 md:flex-row md:items-start md:justify-between">
@@ -118,7 +138,7 @@ function SelectedPageIssues({ page }: { page: ReportPageRow }) {
           {page.elements.map((el, i) => (
             <div
               key={i}
-              className="rounded-[10px] border border-border bg-card p-5"
+              className="break-inside-avoid rounded-[10px] border border-border bg-card p-5"
             >
               <div className="mb-3 flex items-start gap-3">
                 <Badge variant={el.severity} className="mt-0.5 shrink-0 text-xs">
