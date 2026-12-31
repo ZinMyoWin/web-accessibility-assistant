@@ -427,7 +427,20 @@ def _crawl_pages(
             continue
 
         visited_urls.add(normalized_candidate)
-        visited_urls.add(_normalize_url(page_result.final_url))
+        normalized_final = _normalize_url(page_result.final_url)
+        visited_urls.add(normalized_final)
+        # A link can redirect to a page we already have. Compare with scanned
+        # pages only: visited_urls also holds addresses that failed or are blocked.
+        if any(_normalize_url(page.final_url) == normalized_final for page in scanned_pages):
+            # Clear the current page, or the screen keeps showing the dropped link.
+            _publish_queue_state(
+                queue_control,
+                current_page_url=None,
+                queued_pages=queued_pages,
+                scanned_pages=scanned_pages,
+                skipped_urls=skipped_urls,
+            )
+            continue
         scanned_pages.append(page_result)
         _publish_queue_state(
             queue_control,
