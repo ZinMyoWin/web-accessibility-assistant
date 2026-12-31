@@ -13,6 +13,10 @@ function pageCountsText(pagesData: ReportPageRow[]) {
   return `${scanned} scanned · ${skipped} skipped`
 }
 
+function pageRowKey(page: ReportPageRow) {
+  return `${page.status}-${page.url || "Page URL not recorded"}`
+}
+
 export function PagesTab({ pagesData }: { pagesData: ReportPageRow[] }) {
   const [selectedUrl, setSelectedUrl] = useState<string | null>(pagesData[0]?.url ?? null)
   const selectedPage = useMemo(() => {
@@ -36,7 +40,7 @@ export function PagesTab({ pagesData }: { pagesData: ReportPageRow[] }) {
           <div className="p-3">
             {pagesData.map((page) => (
               <button
-                key={`${page.status}-${page.url || "Page URL not recorded"}`}
+                key={pageRowKey(page)}
                 type="button"
                 aria-pressed={selectedPage?.url === page.url}
                 onClick={() => setSelectedUrl(page.url)}
@@ -83,7 +87,8 @@ export function PagesTab({ pagesData }: { pagesData: ReportPageRow[] }) {
 export function PagesPrintView({ pagesData }: { pagesData: ReportPageRow[] }) {
   return (
     <section aria-labelledby="print-pages-heading" className="hidden print:block">
-      <div className="px-5 py-4">
+      {/* On paper, a heading must not be alone at the bottom of a sheet. */}
+      <div className="break-after-avoid px-5 py-4">
         <h2 id="print-pages-heading" className="text-sm font-medium text-foreground">
           Pages in this scan
         </h2>
@@ -92,7 +97,7 @@ export function PagesPrintView({ pagesData }: { pagesData: ReportPageRow[] }) {
         </p>
       </div>
       {pagesData.map((page) => (
-        <PageIssues key={`${page.status}-${page.url || "Page URL not recorded"}`} page={page} />
+        <PageIssues key={pageRowKey(page)} page={page} />
       ))}
     </section>
   )
@@ -101,7 +106,7 @@ export function PagesPrintView({ pagesData }: { pagesData: ReportPageRow[] }) {
 function PageIssues({ page }: { page: ReportPageRow }) {
   return (
     <div className="p-5 sm:p-6">
-      <div className="mb-4 flex flex-col gap-3 border-b border-border pb-4 md:flex-row md:items-start md:justify-between">
+      <div className="mb-4 flex break-after-avoid flex-col gap-3 border-b border-border pb-4 md:flex-row md:items-start md:justify-between">
         <div className="min-w-0">
           <div className="mb-2 flex items-center gap-2">
             <PageStatusBadge page={page} />

@@ -146,18 +146,18 @@ export function ScanHistoryCompareView({ compareIds, onBack }: ScanHistoryCompar
           }
         />
         {hasSharedPages && <>
-        <DiffCard
-          title="Total Issues"
-          oldValue={comparison.before.total}
-          newValue={comparison.after.total}
-          diff={totalDiff}
-        />
-        <DiffCard
-          title="High Severity Issues"
-          oldValue={comparison.before.high}
-          newValue={comparison.after.high}
-          diff={highDiff}
-        />
+          <DiffCard
+            title="Total Issues"
+            oldValue={comparison.before.total}
+            newValue={comparison.after.total}
+            diff={totalDiff}
+          />
+          <DiffCard
+            title="High Severity Issues"
+            oldValue={comparison.before.high}
+            newValue={comparison.after.high}
+            diff={highDiff}
+          />
         </>}
       </div>
 
@@ -228,7 +228,7 @@ function UncheckedPagesCard({ title, description, pages, countSuffix }: { title:
     <div className="rounded-[18px] border border-border bg-card p-5">
       <h3 className="font-medium text-foreground">{title} ({pages.length})</h3>
       {description && <p className="mt-1 text-xs text-muted-foreground">{description}</p>}
-      <ul className="mt-3 flex max-h-[400px] flex-col gap-2 overflow-y-auto pr-2">
+      <ul className="mt-3 flex flex-col gap-2">
         {pages.map(({ url, issueCount }) => (
           <li key={url} className="rounded-[10px] border border-border/50 bg-muted/30 p-2.5">
             <p className="break-all text-sm text-foreground">{url}</p>

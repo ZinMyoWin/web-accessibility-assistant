@@ -1,4 +1,5 @@
 import type { SavedScanDetail, SavedScanIssue } from "@/lib/saved-scans"
+import { getPageKey } from "@/lib/website-url"
 
 type ComparableScan = Pick<SavedScanDetail, "scanned_page_urls" | "issues">
 export type UncheckedPage = { url: string; issueCount: number }
@@ -10,18 +11,28 @@ function getIssueKey(issue: SavedScanIssue): string {
     issue.source_hint?.trim() ||
     issue.element.trim()
   const text = issue.text_preview?.trim() || ""
-  return [issue.page_url ?? "", issue.rule_id, locator, text].join("::")
+  const page = issue.page_url ? getPageKey(issue.page_url) : ""
+  return [page, issue.rule_id, locator, text].join("::")
 }
 
-function getPages(scan: ComparableScan): Set<string> {
+/** Page key -> the address to show, which is the first spelling in the scan. */
+function getPages(scan: ComparableScan): Map<string, string> {
   const issuePages = scan.issues.flatMap((issue) => (issue.page_url ? [issue.page_url] : []))
-  return new Set([...scan.scanned_page_urls, ...issuePages])
+  const pages = new Map<string, string>()
+  for (const url of [...scan.scanned_page_urls, ...issuePages]) {
+    const key = getPageKey(url)
+    if (!pages.has(key)) pages.set(key, url)
+  }
+  return pages
 }
 
-function listUncheckedPages(scan: ComparableScan, otherPages: Set<string>): UncheckedPage[] {
+function listUncheckedPages(scan: ComparableScan, otherPages: Map<string, string>): UncheckedPage[] {
   return [...getPages(scan)]
-    .filter((url) => !otherPages.has(url))
-    .map((url) => ({ url, issueCount: scan.issues.filter((issue) => issue.page_url === url).length }))
+    .filter(([key]) => !otherPages.has(key))
+    .map(([key, url]) => ({
+      url,
+      issueCount: scan.issues.filter((issue) => issue.page_url && getPageKey(issue.page_url) === key).length,
+    }))
 }
 
 function countIssues(issues: SavedScanIssue[]) {
@@ -35,10 +46,11 @@ function countIssues(issues: SavedScanIssue[]) {
 export function compareScans(before: ComparableScan, after: ComparableScan) {
   const beforePages = getPages(before)
   const afterPages = getPages(after)
-  const sharedPages = new Set([...beforePages].filter((url) => afterPages.has(url)))
+  const sharedPages = new Set([...beforePages.keys()].filter((key) => afterPages.has(key)))
 
   // Very old scans saved no page address, so those issues are always compared.
-  const isComparable = (issue: SavedScanIssue) => !issue.page_url || sharedPages.has(issue.page_url)
+  const isComparable = (issue: SavedScanIssue) =>
+    !issue.page_url || sharedPages.has(getPageKey(issue.page_url))
   const beforeIssues = before.issues.filter(isComparable)
   const afterIssues = after.issues.filter(isComparable)
 
@@ -49,8 +61,9 @@ export function compareScans(before: ComparableScan, after: ComparableScan) {
     sharedPageCount: sharedPages.size,
     onlyInOlder: listUncheckedPages(before, afterPages),
     onlyInNewer: listUncheckedPages(after, beforePages),
-    before: countIssues(beforeIssues),
-    after: countIssues(afterIssues),
+    // Count each problem once, like the columns: old scans saved some pages twice.
+    before: countIssues([...oldIssues.values()]),
+    after: countIssues([...newIssues.values()]),
     resolved: [...oldIssues].filter(([key]) => !newIssues.has(key)).map(([, issue]) => issue),
     persistent: [...oldIssues].filter(([key]) => newIssues.has(key)).map(([, issue]) => issue),
     added: [...newIssues].filter(([key]) => !oldIssues.has(key)).map(([, issue]) => issue),

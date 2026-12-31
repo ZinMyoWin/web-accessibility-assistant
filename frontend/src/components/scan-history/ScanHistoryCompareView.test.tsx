@@ -45,6 +45,9 @@ describe("ScanHistoryCompareView", () => {
     expect(screen.getByText("1 problem in the older scan")).toBeInTheDocument()
     expect(screen.getByText("0 problems in the older scan")).toBeInTheDocument()
     expect(screen.getByText("Not comparable")).toBeInTheDocument()
+    // New 1, old 1, change 0. The saved summaries would give 2, 2 and 0.
+    const totalCard = screen.getByRole("heading", { name: "Total Issues" }).parentElement
+    expect(totalCard).toHaveTextContent(/^Total Issues110$/)
     expect(screen.getByText(/only count the 1 page that both scans checked/)).toBeInTheDocument()
     expect(screen.queryByText("+15")).not.toBeInTheDocument()
   })

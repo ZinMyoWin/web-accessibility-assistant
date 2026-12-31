@@ -114,6 +114,13 @@ test("report print layout retains page findings and removes workspace navigation
     await expect(page.getByRole("button", { name: /example\.com\/about/ })).toBeHidden()
   }
 
+  // First prove that both exist on screen, or "hidden" on paper would prove nothing.
+  await expect(page.getByRole("button", { name: /example\.com\/about/ })).toBeVisible()
+  // A role search skips hidden elements, so find the print section by its label.
+  const printOnly = page.locator('section[aria-labelledby="print-pages-heading"]')
+  await expect(printOnly).toBeAttached()
+  await expect(printOnly).toBeHidden()
+
   await expectAllPagesOnPaper()
 
   await page.emulateMedia({ media: "screen" })

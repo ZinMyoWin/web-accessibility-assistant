@@ -86,6 +86,41 @@ describe("compareScans", () => {
     expect(result.onlyInOlder).toEqual([{ url: CONTACT, issueCount: 0 }])
   })
 
+  it.each([
+    ["a #fragment", "https://example.com/#pricing", HOME],
+    ["a final slash", "https://example.com/about/", ABOUT],
+  ])("sees one page when two spellings differ by %s", (_name, oldUrl, newUrl) => {
+    const old = issueOn(oldUrl)
+
+    const result = compareScans(scanOf([oldUrl], [old]), scanOf([newUrl], [issueOn(newUrl)]))
+
+    expect(result.sharedPageCount).toBe(1)
+    expect(result.persistent).toEqual([old])
+    expect([result.resolved, result.added]).toEqual([[], []])
+    expect([result.onlyInOlder, result.onlyInNewer]).toEqual([[], []])
+  })
+
+  it("lists an unchecked page once, with the first spelling", () => {
+    const result = compareScans(
+      scanOf(["https://example.com/about/", ABOUT], [issueOn(ABOUT)]),
+      scanOf([HOME], []),
+    )
+
+    expect(result.onlyInOlder).toEqual([{ url: "https://example.com/about/", issueCount: 1 }])
+  })
+
+  it("counts a problem that one scan saved several times only once", () => {
+    // Old scans could save one page several times.
+    const same = issueOn(HOME)
+
+    const result = compareScans(scanOf([HOME], [same, same, same]), scanOf([HOME], [same]))
+
+    expect(result.before).toEqual({ total: 1, high: 1 })
+    expect(result.after).toEqual({ total: 1, high: 1 })
+    expect(result.resolved).toEqual([])
+    expect(result.persistent).toEqual([same])
+  })
+
   it("keeps comparing a problem that has no page address", () => {
     const old = issueOn(null)
 
