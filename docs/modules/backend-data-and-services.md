@@ -44,7 +44,7 @@ The routes and error handling are in [api/auth.py](../../backend/app/api/auth.py
 
 `hash_password` uses PBKDF2-HMAC-SHA256 with a random salt; `verify_password` compares hashes and returns false for malformed or unsupported stored values. `create_session_token(user_id)` creates an HS256-signed access token with expiry and a random identifier; `create_user_session` stores a hash of that identifier. `get_user_for_token` requires both a valid token and an unexpired, unrevoked database session. The code has a development fallback for `AUTH_JWT_SECRET`; a real deployment needs a secure configured secret.
 
-The [rate limiter](../../backend/app/services/rate_limit.py) uses in-memory token buckets. Scan limits are per user; signup, login, email confirmation and password reset are counted per visitor. The website server sends the visitor's address with a shared secret ([how](../guides/account-emails.md#limits)). Without it, the API uses the address of the caller, which several visitors can share. Each API process has its own buckets, so limits multiply across processes.
+The [rate limiter](../../backend/app/services/rate_limit.py) uses in-memory token buckets. Scan and AI repair limits are per user; signup, login, email confirmation and password reset are counted per visitor. The website server sends the visitor's address with a shared secret ([how](../guides/account-emails.md#limits)). Without it, the API uses the address of the caller, which several visitors can share. Each API process has its own buckets, so limits multiply across processes.
 
 ### Password reset: what actually happens
 

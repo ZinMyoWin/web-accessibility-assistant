@@ -32,7 +32,7 @@ Pool settings are per engine/process, so multiple API and worker processes can c
 
 ### What and why
 
-[rate_limit.py](../../backend/app/services/rate_limit.py) implements token buckets to slow repeated requests. Each identity starts with a capacity of tokens; a request consumes one, and tokens refill over time. The [API helper](../../backend/app/api/dependencies.py) turns a denial into HTTP 429 and `Retry-After`. Signup, login and forgot-password use the socket peer IP; scan submission uses the authenticated user's ID. Other routes are not automatically limited by this module. MCP has a separate database-backed limiter described in [Backend data and services](backend-data-and-services.md).
+[rate_limit.py](../../backend/app/services/rate_limit.py) implements token buckets to slow repeated requests. Each identity starts with a capacity of tokens; a request consumes one, and tokens refill over time. The [API helper](../../backend/app/api/dependencies.py) turns a denial into HTTP 429 and `Retry-After`. Signup, login and forgot-password use the socket peer IP; scan submission and AI repair generation use the authenticated user's ID. Other routes are not automatically limited by this module. MCP has a separate database-backed limiter described in [Backend data and services](backend-data-and-services.md).
 
 ### Functions and state
 

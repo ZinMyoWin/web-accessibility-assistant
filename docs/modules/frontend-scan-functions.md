@@ -8,7 +8,7 @@ This reference explains the functions in [saved-scans entry point](../../fronten
 
 `SavedScanListItem` contains the ID, URLs, status, mode, page and queue counts/lists, timestamps, summary, score, and error metadata. `SavedScanDetail` adds an `issues` array. A `SavedScanIssue` has rule, severity, element, message, recommendation, optional locator/source/page information, WCAG criteria, and screenshot data. The source file also defines report and repair-suggestion structures. These are TypeScript types: the normal saved-scan helpers cast JSON to those types and do not validate the response at runtime.
 
-All normal saved-scan HTTP functions take a backend bearer token. A successful request returns parsed JSON; a network or JSON parsing failure rejects. Non-success responses use `getApiErrorMessage`, which attempts to return `detail` from JSON and otherwise returns `Request failed.` It does not independently verify the shape of `detail`. None of these helpers writes to the database directly; server-side effects occur through their HTTP requests.
+All normal saved-scan HTTP functions take a backend bearer token. A successful request returns parsed JSON; a network or JSON parsing failure rejects. Non-success responses use the shared [`getApiErrorMessage`](../../frontend/src/lib/api-error.ts), which always gives a sentence. The API sends `detail` as text, or as a **list** when an input is wrong; the list becomes readable sentences. When a proxy (a server that stands in front of the API) answers with a web page and status 502, 503 or 504, the user reads that the server is not available. Otherwise the text is `Request failed.` None of these helpers writes to the database directly; server-side effects occur through their HTTP requests.
 
 ## Saved scan request functions
 
@@ -78,10 +78,10 @@ These helpers have no direct network or database effects and are called by the m
 
 - `uniqueUrls(urls)` drops empty and duplicate URLs while preserving first occurrence.
 - `deriveIssueCategory(issue)` tests rule/element text in order for Images, Forms, Links, Contrast, Landmarks, then Structure. It is a heuristic, not a full WCAG classification.
-- `getIssueWcagReference(criteria)` returns the first criterion containing a numbered pattern such as `1.1.1`, otherwise `Not specified`; `getIssueWcagLevel(criteria)` searches for AAA, AA, then ` A`, otherwise returns `Not specified`.
+- `getIssueWcagReference(criteria)` returns the first entry with a rule number of three parts, such as `4.1.2`, otherwise `Not specified`. The scanner saves the WCAG *version* before the *rule* (`["WCAG 2.0 A", "WCAG 4.1.2"]`), so a number with two parts is ignored; `getIssueWcagLevel(criteria)` searches for AAA, AA, then ` A`, otherwise returns `Not specified`.
 - `buildFinderHint(issue, pageUrl)` gives rule-specific link/image guidance, otherwise prefers DOM path, then source line/column, then a text/source/element search. It only assembles display text.
 - `toReportSeverity` maps high/medium/low to critical/serious/minor. `formatReportDate` uses `en-GB` locale and the runtime's time zone; `formatDuration` returns `-` for null or minutes/seconds text otherwise.
-- `buildWcagPrinciples(issues)` assigns each issue to the first matching principle number 1, 2, 3 or 4, in that priority; missing/unmatched criteria count as Robust. `buildCategories(issues)` groups the heuristic categories, counts mapped severities and sorts by total descending. Neither produces an authoritative compliance determination.
+- `buildWcagPrinciples(issues)` assigns each issue to the first matching principle number 1, 2, 3 or 4, in that priority, and reads it from the same three-part rule numbers; missing/unmatched criteria count as Robust. `buildCategories(issues)` groups the heuristic categories, counts mapped severities and sorts by total descending. Neither produces an authoritative compliance determination.
 - `getSavedScanTotalIssues(scan)` returns the summary total. `getSavedScanDomain(scan)` returns the parsed URL hostname or a simple string fallback for an invalid URL. History and its metrics use them.
 
 ## Verification and remaining coverage
