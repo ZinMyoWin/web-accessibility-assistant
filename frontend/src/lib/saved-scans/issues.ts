@@ -85,12 +85,14 @@ export function deriveIssueCategory(issue: SavedScanIssue): string {
   return "Structure"
 }
 
-export function getIssueWcagReference(criteria: string[]): string {
-  const numberedCriterion = criteria.find((criterion) =>
-    /\d+\.\d+(\.\d+)?/.test(criterion)
-  )
+// A WCAG rule has three numbers (1.1.1). A version such as "WCAG 2.0 A" has
+// only two, and the scanner saves it before the rule, so it must not match.
+export const WCAG_CRITERION_PATTERN = /\b([1-4])\.\d+\.\d+\b/
 
-  return numberedCriterion ?? "Not specified"
+export function getIssueWcagReference(criteria: string[]): string {
+  const rule = criteria.find((criterion) => WCAG_CRITERION_PATTERN.test(criterion))
+
+  return rule ?? "Not specified"
 }
 
 export function getIssueWcagLevel(criteria: string[]): string {
