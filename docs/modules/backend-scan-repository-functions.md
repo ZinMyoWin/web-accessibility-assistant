@@ -68,7 +68,7 @@ The selection is not restricted to a particular worker, and the code has no atte
 
 ## Progress and issue rows
 
-### `update_scan_progress(session, scan_id, *, current_page_url=None, queued_page_urls=None, scanned_page_urls=None, skipped_page_urls=None, issues=None)`
+### `update_scan_progress(session, scan_id, *, current_page_url=None, queued_page_urls=None, scanned_page_urls=None, skipped_page_urls=None, unscanned_pages=None, issues=None)`
 
 Callbacks in the worker and background task pass scan progress. The function fetches and refreshes the row by ID, returning without a write if missing. It always sets `current_page_url`; `None` for the other optional lists means leave that field alone. For a supplied queue it removes excluded URLs, preserves existing prioritized ordering for still-present entries and appends incoming entries. Supplied scanned/skipped lists are deduplicated and update their counts. Supplied cumulative issues go to `append_scan_issue_records`; the function updates `heartbeat_at` and commits. It has no user, status or attempt-ownership check.
 
@@ -88,7 +88,7 @@ Callbacks in the worker and background task pass scan progress. The function fet
 
 ## History, detail and deletion
 
-`list_saved_scans(session, *, user_id, limit, offset, status=None, mode=None, q=None)` filters by owner and optional status, mode and case-insensitive substring search over requested/final URLs; it counts matches, fetches a page ordered by start time descending, and returns `SavedScanListResponse`. It batches fallback issue-page URL reads instead of loading each scan's full issue collection. The API validates pagination; the repository does not itself enforce the route's limit range.
+`list_saved_scans(session, *, user_id, limit, offset, status=None, mode=None, q=None, sort="newest")` filters by owner and optional status, mode and case-insensitive substring search over requested/final URLs; it counts matches, sorts all of them in the chosen order, cuts out one page, and returns `SavedScanListResponse`. It batches fallback issue-page URL reads instead of loading each scan's full issue collection. The API validates pagination; the repository does not itself enforce the route's limit range.
 
 `get_saved_scan(session, scan_id, user_id, *, include_issues=True)` returns a matching owned run or `None`. It uses `selectinload` for issues when requested. The history/detail and repair routes call it; `include_issues=False` is used for lightweight polling. `clear_saved_scans(session, user_id)` bulk-deletes **all** of the user's scan rows, commits and returns the count; it does not restrict deletion to terminal jobs. Issue deletion relies on configured database cascade for this bulk operation.
 

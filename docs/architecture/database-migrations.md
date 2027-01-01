@@ -27,6 +27,7 @@ The short IDs below all have the prefix `9848b576`. Follow a link to inspect exa
 | [f075](../../backend/alembic/versions/9848b576f075_add_scan_performance_indexes.py) | Add composite indexes for history, queued claims, stale recovery and ordered issues. |
 | [f076](../../backend/alembic/versions/9848b576f076_add_mcp_account_links.py) | Create MCP identity links and database-backed request counters. |
 | [f077](../../backend/alembic/versions/9848b576f077_add_email_verification.py) | Add the date on which a user confirmed their email address, and a table for confirmation links. Existing accounts start as "not confirmed". |
+| [f078](../../backend/alembic/versions/9848b576f078_add_unscanned_pages.py) | Add the pages that a crawl found but could not scan, each with a reason. Older scans keep an empty value. |
 
 ## How to use this safely
 

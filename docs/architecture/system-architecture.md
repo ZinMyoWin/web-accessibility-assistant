@@ -522,7 +522,7 @@ Contains database migration files.
 Current responsibility:
 
 - create and track the PostgreSQL schema for saved scans, issues, preferences, users, sessions, password reset tokens, user ownership fields, notification preferences, scan cancellation, repair suggestions, and scan-performance indexes
-- 19 revisions in the working tree with a single linear head `9848b576f077` (`...f072` notification preferences, `...f073` scan cancel request flag, `...f074` default WCAG standard `wcag21aa`, `...f075` performance indexes, `...f076` MCP account links and rate limits, and `...f077` confirmed email addresses and their links). This does not establish the revision of any deployed database.
+- 20 revisions in the working tree with a single linear head `9848b576f078` (`...f072` notification preferences, `...f073` scan cancel request flag, `...f074` default WCAG standard `wcag21aa`, `...f075` performance indexes, `...f076` MCP account links and rate limits, `...f077` confirmed email addresses and their links, and `...f078` pages that could not be scanned). This does not establish the revision of any deployed database.
 - the f075 indexes are `ix_scan_runs_user_id_started_at`, `ix_scan_runs_status_started_at` (worker claim), `ix_scan_runs_status_heartbeat_at` (stale recovery), and `ix_scan_issues_scan_run_id_position` (ordered issue loads); they are non-unique and additive
 
 Production startup rule:
@@ -1250,7 +1250,7 @@ The repository is prepared for a split deployment: Next.js on Vercel, plus a Fas
 - Dockerfile: `backend/Dockerfile`
 - Health check: `/health`
 - Startup: keep the image default command so `backend/start.sh` runs `alembic upgrade head` before Uvicorn
-- Working-tree migration head: `9848b576f077` (confirmed email addresses); verify the revision of the actual target database independently.
+- Working-tree migration head: `9848b576f078` (pages that could not be scanned); verify the revision of the actual target database independently.
 - Required production values include `DATABASE_URL`, `AUTH_JWT_SECRET`, `FRONTEND_URL`, a real `ENCRYPTION_KEY`, and the [email settings](../guides/account-emails.md): `EMAIL_DELIVERY=brevo`, `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS`, `FRONTEND_BASE_URL`
 - Recommended production additions: `SCAN_ALLOW_PRIVATE_TARGETS=false`, the same `OAUTH_PROXY_SECRET` on the website and the API, `METRICS_ENABLED=true`, `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` sized to the provider connection cap
 - Add `CORS_ALLOWED_ORIGIN_REGEX` only when preview domains need access

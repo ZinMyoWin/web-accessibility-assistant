@@ -47,7 +47,7 @@ All routes below get a SQLAlchemy session from `get_db_session`. That dependency
 
 **What and where used:** The register page calls it directly through [auth.ts](../../frontend/src/lib/auth.ts). It creates an account that is **not confirmed yet** and returns a message, not a login.
 
-**How:** The request model normalizes the fields and `_enforce_rate_limit` counts the attempt. If `can_send_email()` is false, the answer is HTTP 503 and nothing is saved, because nobody could confirm such an account. An existing address gives HTTP 409. Then `hash_password` and `create_user` save the account, and `_send_confirmation_link` emails the link.
+**How:** The request model normalizes the fields and `_enforce_rate_limit` counts the attempt. If `can_send_email()` is false, the answer is HTTP 503 and nothing is saved, because nobody could confirm such an account. An existing address gives HTTP 409. Then `hash_password` and `create_user` save the account, and `_send_confirmation_link` emails the link. Two sign-ups at the same moment can both see a free address. The database accepts only the first one, `create_user` then raises `EmailAlreadyUsedError`, and the route gives the same HTTP 409.
 
 **Failure and edge cases:** If Brevo refuses the email, the answer is HTTP 503 but the account exists. Logging in later sends a new link. The name is never written in the email: a stranger can choose it and could put an advert or a false message there.
 
@@ -133,7 +133,7 @@ These functions are in [auth_repository.py](../../backend/app/repositories/auth_
 | --- | --- |
 | `get_user_by_email(session, email)` | Lowercases email and selects one user; returns `User` or `None`. Called by signup, login, forgot-password and `get_or_create_oauth_user`. It does not trim input itself. |
 | `create_user(session, name, email, password_hash, email_verified_at=None)` | Lowercases email, inserts `User`, commits and refreshes it, then returns it. Signup calls it after hashing; database uniqueness errors propagate. |
-| `get_or_create_oauth_user(session, name, email)` | Creates a confirmed user, returns a confirmed one unchanged, or takes over an unconfirmed one with `claim_unconfirmed_account`. Called by Google auth. |
+| `get_or_create_oauth_user(session, name, email)` | Creates a confirmed user, returns a confirmed one unchanged, or takes over an unconfirmed one with `claim_unconfirmed_account`. Called by Google auth. When another request creates the account at the same moment, it uses that account. |
 | `claim_unconfirmed_account(session, user, password_hash)` | Gives an unconfirmed account to the person who proved to own its email. Removes the ChatGPT link, saved AI key, notification address, unused links, sessions and old password. "Confirmed" is saved last, so a crash halfway never leaves the old password on a confirmed account. |
 | `mark_email_verified(session, user)` | Saves the confirmation date and deletes the confirmation links of the user. |
 | `create_email_verification_token(...)`, `get_valid_email_verification_token(session, token_hash)` | Save and find a confirmation link by its hash. An expired link is not found. |

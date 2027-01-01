@@ -207,7 +207,7 @@ function PageStatusBadge({ page }: { page: ReportPageRow }) {
     return <Badge variant="moderate" className="text-xs">Skipped</Badge>
   }
   if (page.status === "unscanned") {
-    return <Badge variant="moderate" className="text-xs">Not scanned</Badge>
+    return <Badge variant="moderate" className="shrink-0 text-xs">Not scanned</Badge>
   }
   if (page.status === "unknown") {
     return <Badge variant="serious" className="text-xs">Unassigned findings</Badge>

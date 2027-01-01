@@ -52,7 +52,7 @@ The worker reconstructs options from the saved JSON payload, checks for cancella
 
 [`recover_stale_running_scans`](../../backend/app/repositories/scan_repository.py) requeues stale jobs until attempts are exhausted, or marks them cancelled/error. A retried claim removes partial issue rows before restarting. **Concurrency limitation:** progress and completion writes identify the job by scan ID without proving that the caller still owns its current attempt. A worker that continues after being considered stale may race a replacement worker; this requires a concurrency-focused test and an ownership/fencing design before relying on recovery under that condition.
 
-The in-process multi-page path uses `run_multi_page_scan_job` in [main.py](../../backend/app/main.py), rather than the worker retry loop. A process interruption can therefore leave background work unfinished; it should not be described as a durable queue.
+The in-process multi-page path uses `run_multi_page_scan_job` in [main.py](../../backend/app/main.py), rather than the worker retry loop. A process interruption therefore stops the scan, so it should not be described as a durable queue. At the next start, `fail_interrupted_scans` marks such a scan as failed and asks the user to scan again. Pages that a crawl found but could not scan are saved in `unscanned_pages` with a reason, for example "Page not found (404)".
 
 ## How the scanner visits pages
 
