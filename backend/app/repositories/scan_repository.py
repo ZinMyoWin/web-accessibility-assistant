@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
-from sqlalchemy import Select, or_, select, update
+from sqlalchemy import Select, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_scan_worker_stale_after_seconds
@@ -354,6 +354,18 @@ def fail_running_scan(
     session.refresh(scan_run)
     _record_scan_terminal_status("error")
     return scan_run
+
+
+def get_unfinished_background_scan_ids(session: Session) -> list[UUID]:
+    """Scans that run inside the API. A separate worker counts its attempts from 1."""
+    return list(
+        session.scalars(
+            select(ScanRun.id).where(
+                ScanRun.status == "running",
+                func.coalesce(ScanRun.worker_attempts, 0) == 0,
+            )
+        )
+    )
 
 
 def retry_or_fail_running_scan(
