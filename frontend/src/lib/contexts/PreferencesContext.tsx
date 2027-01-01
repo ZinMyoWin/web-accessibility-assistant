@@ -85,7 +85,8 @@ interface PreferencesContextValue {
   isLoading: boolean
   error: string | null
   reloadPreferences: () => void
-  updatePreferences: (newPrefs: Partial<AppPreferences>) => Promise<void>
+  /** Returns the settings as the server saved them. */
+  updatePreferences: (newPrefs: Partial<AppPreferences>) => Promise<AppPreferences>
   clearScanHistory: () => Promise<void>
   resetPreferences: () => Promise<void>
 }
@@ -130,7 +131,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
     void fetchPreferences()
   }, [status, token, reloadCount])
 
-  async function updatePreferences(newPrefs: Partial<AppPreferences>) {
+  async function updatePreferences(newPrefs: Partial<AppPreferences>): Promise<AppPreferences> {
     if (!token) {
       throw new Error("Authentication required.")
     }
@@ -159,6 +160,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
 
       const updated = (await response.json()) as AppPreferences
       setPreferences(updated)
+      return updated
     } catch (err) {
       throw err instanceof Error ? err : new Error("Failed to save preferences.")
     }
