@@ -107,3 +107,86 @@ def test_openai_provider_uses_openai_default_for_a_model_of_another_provider(sav
     model = repair_suggestion_service.resolve_repair_suggestion_model("openai", saved_model)
 
     assert model == "gpt-4o"
+
+
+def _generate(monkeypatch, provider, *, api_key="test-key", **answer):
+    """Ask for a suggestion while the AI service gives this exact HTTP answer."""
+    def fake_post(url, **_kwargs):
+        return httpx.Response(**{"status_code": 200, **answer}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(repair_suggestion_service.httpx, "post", fake_post)
+    return repair_suggestion_service.generate_grouped_repair_suggestion(
+        provider=provider, model="", api_key=api_key, group=_group()
+    )
+
+
+def _deepseek_answer(content) -> dict:
+    return {"choices": [{"message": {"content": content}}]}
+
+
+@pytest.mark.parametrize(
+    ("provider", "answer"),
+    [
+        ("deepseek", {"text": "<html>Down for maintenance</html>"}),
+        ("deepseek", {"json": ["a", "list"]}),
+        ("deepseek", {"json": None}),
+        ("deepseek", {"json": {"choices": ["text"]}}),
+        ("deepseek", {"json": {"choices": [{"message": None}]}}),
+        ("deepseek", {"json": {"choices": {"0": "text"}}}),
+        ("deepseek", {"json": _deepseek_answer([{"type": "text"}])}),
+        ("openai", {"json": {"output": None}}),
+        ("openai", {"json": {"output": ["text"]}}),
+        ("openai", {"json": {"output": [{"type": "message", "content": None}]}}),
+        (
+            "openai",
+            {"json": {"output": [{"type": "message", "content": [{"type": "output_text", "text": 5}]}]}},
+        ),
+    ],
+)
+def test_an_unusual_answer_gives_a_clear_error(monkeypatch, provider, answer):
+    with pytest.raises(repair_suggestion_service.RepairSuggestionGenerationError, match="AI provider"):
+        _generate(monkeypatch, provider, **answer)
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        ({"status_code": 401, "json": {"error": {"message": "Wrong key"}}}, "Wrong key"),
+        ({"status_code": 400, "json": {"error": "Plain text"}}, "Plain text"),
+        ({"status_code": 401, "json": ["no reason"]}, "did not accept your API key"),
+        ({"status_code": 429, "text": "slow down"}, "busy"),
+        ({"status_code": 503, "text": "<html>503</html>"}, "busy"),
+        ({"status_code": 400, "json": {"error": None}}, "rejected"),
+    ],
+)
+def test_a_refused_request_says_what_is_wrong(monkeypatch, answer, message):
+    with pytest.raises(repair_suggestion_service.RepairSuggestionGenerationError, match=message):
+        _generate(monkeypatch, "deepseek", **answer)
+
+
+def test_an_api_key_with_forbidden_characters_gives_a_clear_error():
+    # No fake here: the request is never sent, because the key does not fit in it.
+    with pytest.raises(repair_suggestion_service.RepairSuggestionGenerationError, match="API key"):
+        repair_suggestion_service.generate_grouped_repair_suggestion(
+            provider="deepseek", model="", api_key="ключ", group=_group()
+        )
+
+
+@pytest.mark.parametrize(
+    ("confidence", "saved"),
+    [("High", "high"), ("low", "low"), ("quite sure, but please check it by hand", "medium"), (None, "medium"), (0.9, "medium")],
+)
+def test_confidence_is_always_one_of_the_three_known_words(monkeypatch, confidence, saved):
+    content = json.dumps({**json.loads(_ai_payload()), "confidence": confidence})
+
+    draft = _generate(monkeypatch, "deepseek", json=_deepseek_answer(content))
+
+    assert draft.confidence == saved
+
+
+def test_zero_characters_are_removed_because_the_database_cannot_save_them(monkeypatch):
+    content = json.dumps({**json.loads(_ai_payload()), "impact": "Users\x00 miss it", "after_code": "<img\x00>"})
+
+    draft = _generate(monkeypatch, "deepseek", json=_deepseek_answer(content))
+
+    assert (draft.impact, draft.after_code) == ("Users miss it", "<img>")
