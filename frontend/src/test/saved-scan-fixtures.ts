@@ -12,7 +12,7 @@ const baseIssue: SavedScanIssue = {
   dom_path: "html > body > main > img:nth-of-type(1)",
   text_preview: "hero.png",
   screenshot_data_url: null,
-  wcag_criteria: ["WCAG 1.1.1 A"],
+  wcag_criteria: ["WCAG 2.0 A", "WCAG 1.1.1"],
   source: "custom",
   page_url: "https://example.com",
 }
@@ -61,7 +61,7 @@ export function makeSavedScanDetail(
         dom_path: "html > body > main > a:nth-of-type(1)",
         text_preview: "click here",
         page_url: "https://example.com/contact",
-        wcag_criteria: ["WCAG 2.4.4 A"],
+        wcag_criteria: ["WCAG 2.0 A", "WCAG 2.4.4", "WCAG 4.1.2"],
       },
     ],
     ...overrides,

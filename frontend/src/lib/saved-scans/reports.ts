@@ -13,6 +13,7 @@ import {
   deriveIssueCategory,
   getIssueWcagReference,
   buildFinderHint,
+  WCAG_CRITERION_PATTERN,
 } from "./issues"
 import { scanStatusLabel } from "@/lib/scan-status"
 
@@ -222,7 +223,7 @@ function buildWcagPrinciples(issues: SavedScanIssue[]): ReportWcagPrincipleItem[
 
   for (const issue of issues) {
     const criteria = issue.wcag_criteria ?? []
-    const digits = criteria.map((criterion) => criterion.match(/(\d)\./)?.[1]).filter(Boolean) as string[]
+    const digits = criteria.map((criterion) => criterion.match(WCAG_CRITERION_PATTERN)?.[1]).filter(Boolean) as string[]
 
     if (digits.includes("1")) {
       count.perceivable += 1

@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "@/lib/api"
+import { getApiErrorMessage } from "@/lib/api-error"
 import { authErrorMessage } from "@/lib/auth-errors"
 
 export type AuthUser = {
@@ -11,10 +12,6 @@ export type AuthUser = {
 export type AuthResponse = {
   token: string
   user: AuthUser
-}
-
-type ApiErrorBody = {
-  detail?: string
 }
 
 /** Create an account. The user logs in after opening the link in the email. */
@@ -81,13 +78,4 @@ async function postForMessage(
 
   const data = (await response.json()) as { message: string }
   return data.message
-}
-
-async function getApiErrorMessage(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as ApiErrorBody
-    return body.detail || "Request failed."
-  } catch {
-    return "Request failed."
-  }
 }

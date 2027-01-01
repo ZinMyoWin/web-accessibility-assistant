@@ -87,3 +87,69 @@ describe("mapSavedScanToIssueList", () => {
     expect(issues[0].screenshotDataUrl).toBe(dataUrl)
   })
 })
+
+// The scanner saves the WCAG version first ("WCAG 2.0 A") and the rule after it
+// ("WCAG 1.1.1"), so these tests use exactly that form.
+describe("WCAG rule numbers", () => {
+  function scanWithCriteria(...criteriaPerIssue: string[][]) {
+    const base = makeSavedScanDetail().issues[0]
+    return makeSavedScanDetail({
+      issues: criteriaPerIssue.map((wcag_criteria) => ({ ...base, wcag_criteria })),
+    })
+  }
+
+  function readWcag(...criteriaPerIssue: string[][]) {
+    const scan = scanWithCriteria(...criteriaPerIssue)
+    const report = mapSavedScanToReportData(scan)
+    return {
+      issueList: mapSavedScanToIssueList(scan).map((issue) => issue.wcag),
+      report: report.pagesData.flatMap((page) => page.elements.map((element) => element.wcag)),
+      // Order: Perceivable, Operable, Understandable, Robust.
+      principles: report.wcagPrinciples.map((principle) => principle.issues),
+    }
+  }
+
+  it("shows the rule, not the version, and counts it under the right principle", () => {
+    const rules = ["WCAG 1.1.1", "WCAG 4.1.2", "WCAG 3.1.1"]
+
+    expect(readWcag(...rules.map((rule) => ["WCAG 2.0 A", rule]))).toEqual({
+      issueList: rules,
+      report: rules,
+      principles: [1, 0, 1, 1],
+    })
+  })
+
+  it("reads the level from the version entry", () => {
+    const [issue] = mapSavedScanToIssueList(scanWithCriteria(["WCAG 2.1 AA", "WCAG 1.4.10"]))
+
+    expect(issue).toMatchObject({ wcag: "WCAG 1.4.10", level: "AA" })
+  })
+
+  it("uses the first rule when an issue has several", () => {
+    expect(readWcag(["WCAG 2.0 A", "WCAG 2.4.4", "WCAG 4.1.2"])).toEqual({
+      issueList: ["WCAG 2.4.4"],
+      report: ["WCAG 2.4.4"],
+      principles: [0, 1, 0, 0],
+    })
+  })
+
+  it.each([
+    [["Best Practice"]],
+    // A version alone is not a rule, so it must not count as principle 2.
+    [["WCAG 2.0 A"]],
+  ])("shows no rule for %j and counts it under Robust", (criteria) => {
+    expect(readWcag(criteria)).toEqual({
+      issueList: ["Not specified"],
+      report: ["Not specified"],
+      principles: [0, 0, 0, 1],
+    })
+  })
+
+  it("still reads the older single-entry form", () => {
+    expect(readWcag(["WCAG 1.1.1 A"])).toEqual({
+      issueList: ["WCAG 1.1.1 A"],
+      report: ["WCAG 1.1.1 A"],
+      principles: [1, 0, 0, 0],
+    })
+  })
+})

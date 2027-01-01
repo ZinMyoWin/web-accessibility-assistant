@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from uuid import UUID
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.db import get_db_session
@@ -29,8 +29,10 @@ from app.services.repair_suggestion_service import (
     resolve_repair_suggestion_model,
 )
 from app.repositories.preferences_repository import get_preferences
+from app.services import rate_limit
 from app.utils.encryption import decrypt_api_key
 from app.api.dependencies import (
+    _enforce_rate_limit,
     _get_user_from_authorization_header,
 )
 
@@ -65,6 +67,7 @@ def generate_repair_suggestion_group(
     scan_id: UUID,
     group_key: str,
     request: GenerateRepairSuggestionRequest,
+    http_request: Request,
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db_session),
 ):
@@ -98,6 +101,20 @@ def generate_repair_suggestion_group(
             detail="Add an AI provider API key in Preferences before generating repair suggestions.",
         )
 
+    # Keep the id in a plain variable for use after the session is closed.
+    user_id = current_user.id
+
+    # Checked here, so only requests that really call the AI use the limit.
+    _enforce_rate_limit(
+        http_request,
+        scope=rate_limit.REPAIR_SCOPE,
+        identity=f"user:{user_id}",
+    )
+
+    # The AI can take 45 seconds. Give the database connection back first,
+    # because a few waiting AI calls would otherwise use up the whole pool.
+    db.close()
+
     try:
         draft = generate_grouped_repair_suggestion(
             provider=provider,
@@ -107,6 +124,11 @@ def generate_repair_suggestion_group(
         )
     except RepairSuggestionGenerationError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    # Read the scan again: the user may have deleted it while the AI was busy.
+    scan_run = get_saved_scan(db, scan_id, user_id)
+    if scan_run is None:
+        raise HTTPException(status_code=404, detail="Scan not found")
 
     suggestion = save_repair_suggestion(
         db,

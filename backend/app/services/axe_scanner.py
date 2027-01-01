@@ -127,8 +127,9 @@ def build_axe_tag_values(
 ) -> list[str]:
     """Translate a saved WCAG preference into axe-core ``runOnly`` tag values.
 
-    Base coverage is WCAG 2.0 A/AA. Selecting a newer standard adds that
-    version's A/AA tags, AAA selections add the matching AAA tags, and A-only
+    Base coverage is WCAG 2.0 A/AA. Selecting 2.1 adds the 2.1 tags, and
+    selecting 2.2 adds both the 2.1 and 2.2 tags, because each version builds
+    on the one before it. AAA selections add the matching AAA tags, and A-only
     selections omit every AA tag. The ``best-practice`` tag is opt-out.
     Unknown values fall back to the default standard.
     """
@@ -143,12 +144,14 @@ def build_axe_tag_values(
     if level == "aaa":
         tags.append("wcag2aaa")
 
-    if version in {"21", "22"}:
-        tags.append(f"wcag{version}a")
+    # WCAG 2.2 builds on 2.1, so a 2.2 scan needs the 2.1 rules as well.
+    added_versions = {"21": ("21",), "22": ("21", "22")}.get(version, ())
+    for added in added_versions:
+        tags.append(f"wcag{added}a")
         if level in {"aa", "aaa"}:
-            tags.append(f"wcag{version}aa")
+            tags.append(f"wcag{added}aa")
         if level == "aaa":
-            tags.append(f"wcag{version}aaa")
+            tags.append(f"wcag{added}aaa")
 
     if include_best_practices:
         tags.append(BEST_PRACTICE_TAG)

@@ -19,6 +19,9 @@ _RATE_LIMIT_DETAILS = {
         "Too many authentication attempts. Please retry in {seconds} seconds."
     ),
     rate_limit.SCAN_SCOPE: "Too many scan requests. Please retry in {seconds} seconds.",
+    rate_limit.REPAIR_SCOPE: (
+        "Too many AI repair requests. Please retry in {seconds} seconds."
+    ),
 }
 
 

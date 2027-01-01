@@ -72,7 +72,7 @@ FastAPI Backend
   +--> Observability / Protection
   |       |
   |       +--> Prometheus-style `GET /metrics`
-  |       +--> In-process rate limiting (scan and auth scopes)
+  |       +--> In-process rate limiting (scan, AI repair, auth)
   |       +--> Structured slow-scan and `scan_timing` logs
   |
   +--> AI Repair Suggestions
@@ -192,7 +192,7 @@ Current backend responsibilities:
 - reuse one Chromium browser across queued scan jobs (worker-level `BrowserSession`), recover from crashes, and recycle it after a configurable number of jobs
 - bound scan cost with configurable render waits, screenshot caps and a multi-page time budget, and emit per-scan phase timings
 - serve a vendored axe-core asset with a worker-startup warm cache instead of fetching it from a CDN at scan time
-- enforce in-process rate limits on scan creation and auth endpoints
+- enforce in-process rate limits on scan creation, AI repair generation and auth endpoints
 - expose Prometheus-style process metrics and log slow scans
 - validate scan targets against SSRF rules (scheme/credentials/length and optional private-network blocking, re-applied to post-redirect URLs)
 
@@ -365,7 +365,7 @@ Responsibilities:
 WCAG standard to axe tag mapping:
 
 - base coverage is always WCAG 2.0 A/AA (`wcag2a`, `wcag2aa`)
-- selecting 2.1 or 2.2 adds that version's A/AA tags (`wcag21a`, `wcag21aa`, `wcag22a`, `wcag22aa`)
+- selecting 2.1 adds the 2.1 tags (`wcag21a`, `wcag21aa`); selecting 2.2 adds the 2.1 **and** 2.2 tags (`wcag22a`, `wcag22aa`), because WCAG 2.2 builds on 2.1
 - AAA selections add the matching AAA tags (and `wcag2aaa` for the 2.0 base)
 - A-only selections omit all AA tags
 - `best-practice` is included unless the saved `include_best_practices` preference is false
@@ -418,11 +418,11 @@ Current responsibilities:
 
 ### `backend/app/services/rate_limit.py`
 
-In-process token-bucket rate limiter for `POST /scan/page` (per authenticated user) and `/auth/signup`, `/auth/login`, `/auth/verify-email`, `/auth/forgot-password`, `/auth/reset-password` (per visitor on Vercel). The browser sends these forms to the website server, not to the API: login and email confirmation through Auth.js, the other three through `frontend/src/app/api/account/[action]/route.ts`. On Vercel, the website server adds the visitor's address together with `OAUTH_PROXY_SECRET`. The API ignores an address that comes without this secret, because anybody can write such a header. Outside Vercel, or when the secret is not set on both sides, all visitors share the limit of the website server.
+In-process token-bucket rate limiter for `POST /scan/page` (per authenticated user), AI repair generation (per authenticated user) and `/auth/signup`, `/auth/login`, `/auth/verify-email`, `/auth/forgot-password`, `/auth/reset-password` (per visitor on Vercel). The browser sends these forms to the website server, not to the API: login and email confirmation through Auth.js, the other three through `frontend/src/app/api/account/[action]/route.ts`. On Vercel, the website server adds the visitor's address together with `OAUTH_PROXY_SECRET`. The API ignores an address that comes without this secret, because anybody can write such a header. Outside Vercel, or when the secret is not set on both sides, all visitors share the limit of the website server.
 
 Current responsibilities:
 
-- env knobs `RATE_LIMIT_ENABLED` (default true), `RATE_LIMIT_SCAN_PER_MINUTE` (default 30), `RATE_LIMIT_AUTH_PER_MINUTE` (default 10)
+- env knobs `RATE_LIMIT_ENABLED` (default true), `RATE_LIMIT_SCAN_PER_MINUTE` (default 30), `RATE_LIMIT_REPAIR_PER_MINUTE` (default 10; only requests that call the AI count), `RATE_LIMIT_AUTH_PER_MINUTE` (default 10)
 - return HTTP 429 with a `Retry-After` header and a scope-specific detail message
 - prune idle buckets; buckets are per process, so horizontally scaled deployments need a shared store (e.g. Redis) or ingress-level limits
 
@@ -590,7 +590,7 @@ Measured before/after evidence lives in `performance-baseline.md` and `performan
 - **API read costs:** the dashboard first asks after 0.5 s, then slowly less often, up to every 2 s. This poll uses `include_issues=false` (1 row, O(1) payload); the full issue list is fetched only when the issue total changes or the scan terminates.
 - **DB costs:** crawl-memory lookup is one column-only SELECT, history lists batch their issue-page URLs (constant statement count), and progress publishes append only new issue rows; migration `f075` adds the supporting composite indexes.
 - **Observability:** phase timings are returned per scan and logged as `scan_timing` JSON by the worker; `/metrics` exposes request/duration/issue/queue/rate-limit series and slow scans above `SCAN_SLOW_LOG_SECONDS` get a structured warning.
-- **Protection:** scan and auth endpoints are rate limited in-process (429 + `Retry-After`); scan targets pass SSRF validation with optional private-network blocking.
+- **Protection:** scan, AI repair and auth endpoints are rate limited in-process (429 + `Retry-After`); scan targets pass SSRF validation with optional private-network blocking.
 
 ### Measured headline (production worker shape)
 
@@ -735,7 +735,7 @@ When both custom logic and axe-core find the same issue, the project keeps the c
 
 ### WCAG standard selection
 
-axe-core is run with `runOnly` tags derived from the user's saved `wcag_standard` and `include_best_practices` preferences (see `axe_scanner.build_axe_tag_values`). The default `wcag21aa` preserves the 2.1 rule coverage the scanner previously hardcoded; `wcag2aa` limits analysis to 2.0-only coverage, 2.2 selections add 2.2 tags, AAA selections add AAA tags, A-only selections drop AA tags, and best-practice rules are opt-out.
+axe-core is run with `runOnly` tags derived from the user's saved `wcag_standard` and `include_best_practices` preferences (see `axe_scanner.build_axe_tag_values`). The default `wcag21aa` preserves the 2.1 rule coverage the scanner previously hardcoded; `wcag2aa` limits analysis to 2.0-only coverage, 2.2 selections add the 2.1 and 2.2 tags, AAA selections add AAA tags, A-only selections drop AA tags, and best-practice rules are opt-out.
 
 ## 8. Current Frontend Status
 
@@ -972,6 +972,8 @@ Purpose:
 - generate one AI repair suggestion for the selected issue group
 - persist the suggestion by authenticated user, scan, and group key
 - return the saved suggestion on repeat calls unless forced regeneration is added by a future UI flow
+- give the database connection back during the AI call, then read the scan again (404 if it was deleted meanwhile)
+- limit real AI calls per user (`RATE_LIMIT_REPAIR_PER_MINUTE`, HTTP 429 with `Retry-After`)
 
 ### `POST /scans/{scan_id}/cancel`
 
@@ -1116,6 +1118,7 @@ Configuration is read from environment variables; secrets must not be committed.
 | `DB_POOL_PRE_PING` | `true` | `db.py` | Validate pooled connections before use |
 | `RATE_LIMIT_ENABLED` | `true` | `rate_limit.py` | Master switch for the in-process token-bucket limiter |
 | `RATE_LIMIT_SCAN_PER_MINUTE` | `30` | `api/dependencies.py` | Per-authenticated-user scan limit |
+| `RATE_LIMIT_REPAIR_PER_MINUTE` | `10` | `api/dependencies.py` | Per-authenticated-user limit for AI repair generation |
 | `RATE_LIMIT_AUTH_PER_MINUTE` | `10` | `api/dependencies.py` | Per-client-IP auth limit |
 | `METRICS_ENABLED` | `true` | `api/system.py` | Expose `GET /metrics` (404 when false) |
 | `SCAN_SLOW_LOG_SECONDS` | `10` | `metrics.py` | Emit a structured slow-scan log line above this duration |
@@ -1225,7 +1228,7 @@ Vitest component tests, in-process API tests, and the Playwright suite (which mo
 - **Metrics**: process counters/histogram/gauges rendered in Prometheus text format by `GET /metrics`.
 - **ORM**: SQLAlchemy's mapping between Python classes and database tables.
 - **Phase timings**: per-scan durations (`browser_setup`, `render_wait`, `axe`, `screenshots`, etc.) attached to the response and logged as `scan_timing`.
-- **Rate limit**: in-process token bucket that returns HTTP 429 with `Retry-After` for excessive scan/auth requests.
+- **Rate limit**: in-process token bucket that returns HTTP 429 with `Retry-After` for excessive scan, AI repair or auth requests.
 - **SSRF**: server-side request forgery; mitigated by scan-target validation and optional private-network blocking.
 - **Cancel flag**: `scan_runs.cancel_requested_at`, set when a running scan is asked to stop; the worker turns it into the terminal `cancelled` status between pages.
 - **Patch bundle**: one downloadable markdown/JSON document containing every grouped repair suggestion for a scan.

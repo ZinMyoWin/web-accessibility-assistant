@@ -94,6 +94,132 @@ def test_multi_page_scan_tracks_skipped_previously_scanned_urls(monkeypatch):
     assert result.skipped_page_urls == ["https://example.com/about"]
 
 
+def _fake_redirecting_site(monkeypatch, root_links, redirects, failing=()):
+    """Fake a site whose root page links to ``root_links``.
+
+    ``redirects`` maps a link to the address it ends on. Only /target has an
+    issue, so a page that is counted twice also doubles the issue.
+    """
+    def fake_scan_one_page(url, options, *, run_browser_analysis, capture_screenshots, browser_session=None):
+        if url in failing:
+            raise page_scanner.ScanError("Failed to fetch URL")
+        final_url = redirects.get(url, url)
+        links = [{"href": href} for href in root_links] if url == "https://example.com" else []
+        issues = [_screenshot_issue()] if final_url == "https://example.com/target" else []
+        return PageScanResult(
+            final_url=final_url,
+            page_data=ParsedPageData(title="Page", html_lang="en", links=links),
+            issues=issues,
+        )
+
+    monkeypatch.setattr(page_scanner, "_scan_one_page", fake_scan_one_page)
+
+
+def _scan_fake_site(page_limit, queue_control=None):
+    return page_scanner.scan_page(
+        "https://example.com",
+        ScanOptions(
+            mode="multi",
+            page_limit=page_limit,
+            crawl_depth=2,
+            request_delay_ms=0,
+            respect_robots_txt=False,
+        ),
+        queue_control,
+    )
+
+
+def test_multi_page_scan_counts_a_redirect_target_once(monkeypatch):
+    _fake_redirecting_site(
+        monkeypatch,
+        root_links=["/old-1", "/old-2", "/target", "/other"],
+        redirects={
+            "https://example.com/old-1": "https://example.com/target",
+            "https://example.com/old-2": "https://example.com/target",
+        },
+    )
+
+    result = _scan_fake_site(page_limit=3)
+
+    assert result.scanned_page_urls == [
+        "https://example.com",
+        "https://example.com/target",
+        "https://example.com/other",
+    ]
+    assert result.pages_scanned == 3
+    assert len(result.issues) == 1
+
+
+def test_multi_page_scan_drops_a_link_that_redirects_back_to_the_root(monkeypatch):
+    _fake_redirecting_site(
+        monkeypatch,
+        root_links=["/home", "/other"],
+        redirects={"https://example.com/home": "https://example.com/"},
+    )
+
+    result = _scan_fake_site(page_limit=3)
+
+    assert result.scanned_page_urls == ["https://example.com", "https://example.com/other"]
+
+
+def test_multi_page_scan_keeps_a_redirect_to_a_page_that_failed_before(monkeypatch):
+    _fake_redirecting_site(
+        monkeypatch,
+        root_links=["/target", "/old"],
+        redirects={"https://example.com/old": "https://example.com/target"},
+        failing={"https://example.com/target"},
+    )
+
+    result = _scan_fake_site(page_limit=3)
+
+    assert result.scanned_page_urls == ["https://example.com", "https://example.com/target"]
+
+
+def test_multi_page_scan_never_publishes_a_repeated_page(monkeypatch):
+    # The repeat is the last link, so no later page can tidy up the progress.
+    _fake_redirecting_site(
+        monkeypatch,
+        root_links=["/target", "/old"],
+        redirects={"https://example.com/old": "https://example.com/target"},
+    )
+    published = []
+
+    _scan_fake_site(
+        page_limit=3,
+        queue_control=page_scanner.CrawlQueueControl(publish=published.append),
+    )
+
+    for state in published:
+        assert len(state.scanned_page_urls) == len(set(state.scanned_page_urls))
+    assert published[-1].current_page_url is None
+
+
+def test_multi_page_scan_stops_after_too_many_repeated_pages(monkeypatch):
+    # A repeat uses none of page_limit, so without a cap all 200 links are loaded.
+    links = [f"/private-{number}" for number in range(200)]
+    _fake_redirecting_site(
+        monkeypatch,
+        root_links=links,
+        redirects={
+            f"https://example.com{link}": "https://example.com/login" for link in links
+        },
+    )
+    fake_scan = page_scanner._scan_one_page
+    loaded = []
+
+    def counting_scan(url, options, **kwargs):
+        loaded.append(url)
+        return fake_scan(url, options, **kwargs)
+
+    monkeypatch.setattr(page_scanner, "_scan_one_page", counting_scan)
+
+    result = _scan_fake_site(page_limit=5)
+
+    assert len(loaded) <= 2 + 10
+    assert result.scanned_page_urls == ["https://example.com", "https://example.com/login"]
+    assert result.pages_scanned == 2
+
+
 def test_issue_page_url_and_source_are_assigned():
     issues = [
         ScanIssue(

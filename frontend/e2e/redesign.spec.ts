@@ -90,14 +90,43 @@ test("mobile menus and issue inspection support keyboard dismissal and focus ret
 })
 
 test("report print layout retains page findings and removes workspace navigation", async ({ page, context }) => {
+  const aboutUrl = "https://example.com/about"
   await signInAsE2EUser(context)
   await mockWorkspace(page)
+  // Two pages with problems: paper must show both, not only the selected one.
+  await page.route(/\/scans\/scan-redesign$/, route => route.fulfill({ json: {
+    ...savedScan,
+    pages_scanned: 2,
+    scanned_page_urls: [savedScan.url, aboutUrl],
+    issues: [savedScan.issues[0], { ...savedScan.issues[1], page_url: aboutUrl }],
+  } }))
+  await page.route(/\/scans\/scan-redesign\/repair-suggestion-groups$/, route => route.fulfill({ json: { scan_id: savedScan.id, groups: [] } }))
   await page.goto("/reports")
   await expect(page.getByRole("heading", { name: "Accessibility report" })).toBeVisible()
-  await page.emulateMedia({ media: "print" })
-  await expect(page.getByRole("navigation", { name: "Workspace" })).toBeHidden()
-  await expect(page.getByText("Pages in this scan", { exact: true })).toBeVisible()
-  await expect(page.getByText("Image is missing alternative text.", { exact: true })).toBeVisible()
+
+  const printSection = page.getByRole("region", { name: "Pages in this scan" })
+  async function expectAllPagesOnPaper() {
+    await page.emulateMedia({ media: "print" })
+    await expect(page.getByRole("navigation", { name: "Workspace" })).toBeHidden()
+    await expect(printSection.getByText("Image is missing alternative text.", { exact: true })).toBeVisible()
+    await expect(printSection.getByText("Link text is vague.", { exact: true })).toBeVisible()
+    // The clickable page list is for the screen; printing it too would repeat the findings.
+    await expect(page.getByRole("button", { name: /example\.com\/about/ })).toBeHidden()
+  }
+
+  // First prove that both exist on screen, or "hidden" on paper would prove nothing.
+  await expect(page.getByRole("button", { name: /example\.com\/about/ })).toBeVisible()
+  // A role search skips hidden elements, so find the print section by its label.
+  const printOnly = page.locator('section[aria-labelledby="print-pages-heading"]')
+  await expect(printOnly).toBeAttached()
+  await expect(printOnly).toBeHidden()
+
+  await expectAllPagesOnPaper()
+
+  await page.emulateMedia({ media: "screen" })
+  await page.getByRole("tab", { name: "AI Repair Suggestions" }).click()
+  await expectAllPagesOnPaper()
+  await expect(page.getByText("AI-Powered Repair Suggestions")).toBeVisible()
 })
 
 test("empty and failed reports offer a working next step", async ({ page, context }) => {
