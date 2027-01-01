@@ -1,7 +1,15 @@
 import type { ScanIssue, ScanResponse } from "@/components/home/types"
+import { ApiError } from "@/lib/api-error"
 import { getPollInterval } from "@/lib/poll-interval"
-import { fetchSavedScan, type SavedScanDetail } from "@/lib/saved-scans"
+import {
+  fetchSavedScan,
+  type FetchSavedScanOptions,
+  type SavedScanDetail,
+} from "@/lib/saved-scans"
 
+// The pauses grow, so a short problem is over quickly and a server that is
+// starting again gets about half a minute.
+const RETRY_PAUSES_MS = [1000, 2000, 4000, 8000, 15000]
 
 /** Thrown internally when the user cancels a running scan. */
 export class ScanCancelledError extends Error {
@@ -27,6 +35,8 @@ export async function pollScanUntilComplete(
   // Retries can replace findings without changing the issue total.
   let loadedIssueTotal = 0
   let latestIssueId: string | null | undefined
+  const fetchScan = (options?: FetchSavedScanOptions) =>
+    fetchScanWithRetries(scanId, token, options, shouldStop)
 
   for (let polls = 0; !shouldStop(); polls += 1) {
     await wait(getPollInterval(polls))
@@ -35,7 +45,7 @@ export async function pollScanUntilComplete(
       throw new ScanCancelledError()
     }
 
-    const lightweightScan = await fetchSavedScan(scanId, token, {
+    const lightweightScan = await fetchScan({
       includeIssues: false,
     })
     if (shouldStop()) {
@@ -45,7 +55,7 @@ export async function pollScanUntilComplete(
     if (lightweightScan.status === "cancelled") {
       // Terminal: grab the full detail once so the cancelled scan (and any
       // partial issues it accumulated) lands in the dashboard state.
-      const cancelledScan = await fetchSavedScan(scanId, token)
+      const cancelledScan = await fetchScan()
       throw new ScanCancelledError(cancelledScan)
     }
 
@@ -57,7 +67,7 @@ export async function pollScanUntilComplete(
       Boolean(lightweightScan.latest_issue_id && lightweightScan.latest_issue_id !== latestIssueId)
 
     const scan = needsFullDetail
-      ? await fetchSavedScan(scanId, token)
+      ? await fetchScan()
       : lightweightScan
     if (shouldStop()) {
       throw new ScanCancelledError()
@@ -86,6 +96,32 @@ export async function pollScanUntilComplete(
   }
 
   throw new ScanCancelledError()
+}
+
+/** The scan runs on the server, so one failed question does not mean that it stopped. */
+async function fetchScanWithRetries(
+  scanId: string,
+  token: string,
+  options: FetchSavedScanOptions | undefined,
+  shouldStop: () => boolean
+): Promise<SavedScanDetail> {
+  for (const pause of RETRY_PAUSES_MS) {
+    try {
+      return await fetchSavedScan(scanId, token, options)
+    } catch (error) {
+      if (isFinalAnswer(error)) throw error
+    }
+    await wait(pause)
+    if (shouldStop()) {
+      throw new ScanCancelledError()
+    }
+  }
+  return fetchSavedScan(scanId, token, options)
+}
+
+/** "Not logged in" or "not found" stays the same, however often we ask. */
+function isFinalAnswer(error: unknown): boolean {
+  return error instanceof ApiError && error.status < 500
 }
 
 export function mapSavedScanToScanResponse(scan: SavedScanDetail): ScanResponse {

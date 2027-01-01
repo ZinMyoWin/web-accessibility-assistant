@@ -1,5 +1,5 @@
-import { API_BASE_URL, authHeaders } from "@/lib/api"
-import { getApiErrorMessage } from "@/lib/api-error"
+import { apiFetch } from "@/lib/api"
+import { ApiError, getApiErrorMessage } from "@/lib/api-error"
 import type {
   SavedScanListResponse,
   SavedScanDetail,
@@ -15,31 +15,28 @@ export async function fetchSavedScans(
   token: string,
   query: SavedScanQuery = {}
 ): Promise<SavedScanListResponse> {
-  const url = new URL("/scans", API_BASE_URL)
+  const params = new URLSearchParams()
 
   if (query.limit != null) {
-    url.searchParams.set("limit", String(query.limit))
+    params.set("limit", String(query.limit))
   }
   if (query.offset != null) {
-    url.searchParams.set("offset", String(query.offset))
+    params.set("offset", String(query.offset))
   }
   if (query.status) {
-    url.searchParams.set("status", query.status)
+    params.set("status", query.status)
   }
   if (query.mode) {
-    url.searchParams.set("mode", query.mode)
+    params.set("mode", query.mode)
   }
   if (query.q) {
-    url.searchParams.set("q", query.q)
+    params.set("q", query.q)
   }
   if (query.sort) {
-    url.searchParams.set("sort", query.sort)
+    params.set("sort", query.sort)
   }
 
-  const response = await fetch(url.toString(), {
-    headers: authHeaders(token),
-    cache: "no-store",
-  })
+  const response = await apiFetch(`/scans?${params}`, token, { cache: "no-store" })
 
   if (!response.ok) {
     throw new Error(await getApiErrorMessage(response))
@@ -48,26 +45,24 @@ export async function fetchSavedScans(
   return (await response.json()) as SavedScanListResponse
 }
 
+const SCAN_ERROR_MESSAGES: Record<number, string> = {
+  401: "Sign in to view this scan.",
+  403: "Your account does not have access to this scan.",
+  404: "This scan could not be found or is unavailable to your account.",
+}
+
 export async function fetchSavedScan(
   scanId: string,
   token: string,
   options: FetchSavedScanOptions = {}
 ): Promise<SavedScanDetail> {
-  const url = new URL(`/scans/${scanId}`, API_BASE_URL)
-  if (options.includeIssues === false) {
-    url.searchParams.set("include_issues", "false")
-  }
-
-  const response = await fetch(url.toString(), {
-    headers: authHeaders(token),
-    cache: "no-store",
-  })
+  const query = options.includeIssues === false ? "?include_issues=false" : ""
+  const response = await apiFetch(`/scans/${scanId}${query}`, token, { cache: "no-store" })
 
   if (!response.ok) {
-    if (response.status === 404) throw new Error("This scan could not be found or is unavailable to your account.")
-    if (response.status === 403) throw new Error("Your account does not have access to this scan.")
-    if (response.status === 401) throw new Error("Sign in to view this scan.")
-    throw new Error(await getApiErrorMessage(response))
+    const message =
+      SCAN_ERROR_MESSAGES[response.status] ?? (await getApiErrorMessage(response))
+    throw new ApiError(message, response.status)
   }
 
   return (await response.json()) as SavedScanDetail
@@ -77,13 +72,9 @@ export async function fetchRepairSuggestionGroups(
   scanId: string,
   token: string
 ): Promise<RepairSuggestionGroupsResponse> {
-  const response = await fetch(
-    `${API_BASE_URL}/scans/${scanId}/repair-suggestion-groups`,
-    {
-      headers: authHeaders(token),
-      cache: "no-store",
-    }
-  )
+  const response = await apiFetch(`/scans/${scanId}/repair-suggestion-groups`, token, {
+    cache: "no-store",
+  })
 
   if (!response.ok) {
     throw new Error(await getApiErrorMessage(response))
@@ -98,11 +89,12 @@ export async function generateRepairSuggestionGroup(
   token: string,
   options: { force?: boolean } = {}
 ): Promise<RepairSuggestion> {
-  const response = await fetch(
-    `${API_BASE_URL}/scans/${scanId}/repair-suggestion-groups/${groupKey}/generate`,
+  const response = await apiFetch(
+    `/scans/${scanId}/repair-suggestion-groups/${groupKey}/generate`,
+    token,
     {
       method: "POST",
-      headers: authHeaders(token, { "Content-Type": "application/json" }),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ force: options.force ?? false }),
     }
   )
@@ -119,16 +111,11 @@ export async function fetchRepairSuggestionBundle(
   token: string,
   format: RepairSuggestionBundleFormat = "markdown"
 ): Promise<RepairSuggestionBundle> {
-  const url = new URL(
-    `/scans/${scanId}/repair-suggestion-bundle`,
-    API_BASE_URL
+  const response = await apiFetch(
+    `/scans/${scanId}/repair-suggestion-bundle?format=${format}`,
+    token,
+    { cache: "no-store" }
   )
-  url.searchParams.set("format", format)
-
-  const response = await fetch(url.toString(), {
-    headers: authHeaders(token),
-    cache: "no-store",
-  })
 
   if (!response.ok) {
     throw new Error(await getApiErrorMessage(response))
@@ -157,10 +144,7 @@ export async function cancelSavedScan(
   scanId: string,
   token: string
 ): Promise<SavedScanDetail> {
-  const response = await fetch(`${API_BASE_URL}/scans/${scanId}/cancel`, {
-    method: "POST",
-    headers: authHeaders(token),
-  })
+  const response = await apiFetch(`/scans/${scanId}/cancel`, token, { method: "POST" })
 
   if (!response.ok) {
     if (response.status === 409) {
@@ -186,9 +170,9 @@ async function updateScanQueue(
   pageUrl: string,
   token: string
 ): Promise<SavedScanDetail> {
-  const response = await fetch(`${API_BASE_URL}/scans/${scanId}/queue/${action}`, {
+  const response = await apiFetch(`/scans/${scanId}/queue/${action}`, token, {
     method: "POST",
-    headers: authHeaders(token, { "Content-Type": "application/json" }),
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ url: pageUrl }),
   })
 
