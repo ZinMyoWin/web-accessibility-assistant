@@ -309,10 +309,11 @@ def _scan_multiple_pages(
         preloader.close()
 
 
-def _max_repeated_pages(page_limit: int) -> int:
-    """How many repeated pages a crawl accepts before it stops.
+def _max_dropped_pages(page_limit: int) -> int:
+    """How many pages a crawl may load and throw away before it stops.
 
-    A repeat is not counted in page_limit, but it costs a full page load.
+    A dropped page is a repeat or belongs to another website. It is not counted
+    in page_limit, but it costs a full page load.
     """
     return max(10, 2 * page_limit)
 
@@ -352,7 +353,7 @@ def _crawl_pages(
     robots_cache: dict[str, RobotFileParser | None] = {}
     root_host = urlparse(root_result.final_url).hostname
     skipped_urls: set[str] = set()
-    repeated_pages = 0
+    dropped_pages = 0
 
     if options.crawl_depth > 1:
         next_queue, _ = _build_next_page_queue(
@@ -440,7 +441,17 @@ def _crawl_pages(
         visited_urls.add(normalized_final)
         # A link can redirect to a page we already have. Compare with scanned
         # pages only: visited_urls also holds addresses that failed or are blocked.
-        if any(_normalize_url(page.final_url) == normalized_final for page in scanned_pages):
+        is_repeat = any(
+            _normalize_url(page.final_url) == normalized_final for page in scanned_pages
+        )
+        # It can also redirect to another website. The check of the link itself
+        # does not see that, because only loading the page shows where it ends.
+        left_website = (
+            options.stay_within_domain
+            and root_host is not None
+            and not _is_same_host(page_result.final_url, root_host)
+        )
+        if is_repeat or left_website:
             # Clear the current page, or the screen keeps showing the dropped link.
             _publish_queue_state(
                 queue_control,
@@ -449,11 +460,11 @@ def _crawl_pages(
                 scanned_pages=scanned_pages,
                 skipped_urls=skipped_urls,
             )
-            repeated_pages += 1
-            if repeated_pages >= _max_repeated_pages(options.page_limit):
+            dropped_pages += 1
+            if dropped_pages >= _max_dropped_pages(options.page_limit):
                 logger.warning(
-                    "scan of %s loaded %s repeated pages; finishing with %s page(s)",
-                    url, repeated_pages, len(scanned_pages),
+                    "scan of %s dropped %s loaded pages; finishing with %s page(s)",
+                    url, dropped_pages, len(scanned_pages),
                 )
                 break
             continue

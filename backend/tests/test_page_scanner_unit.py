@@ -115,7 +115,7 @@ def _fake_redirecting_site(monkeypatch, root_links, redirects, failing=()):
     monkeypatch.setattr(page_scanner, "_scan_one_page", fake_scan_one_page)
 
 
-def _scan_fake_site(page_limit, queue_control=None):
+def _scan_fake_site(page_limit, queue_control=None, **options):
     return page_scanner.scan_page(
         "https://example.com",
         ScanOptions(
@@ -123,7 +123,7 @@ def _scan_fake_site(page_limit, queue_control=None):
             page_limit=page_limit,
             crawl_depth=2,
             request_delay_ms=0,
-            respect_robots_txt=False,
+            **{"respect_robots_txt": False, **options},
         ),
         queue_control,
     )
@@ -218,6 +218,55 @@ def test_multi_page_scan_stops_after_too_many_repeated_pages(monkeypatch):
     assert len(loaded) <= 2 + 10
     assert result.scanned_page_urls == ["https://example.com", "https://example.com/login"]
     assert result.pages_scanned == 2
+
+
+def _site_with_a_link_to_another_website(monkeypatch):
+    _fake_redirecting_site(
+        monkeypatch,
+        root_links=["/partner", "/other"],
+        redirects={"https://example.com/partner": "https://partner.example.org/"},
+    )
+
+
+def test_a_link_that_redirects_to_another_website_is_not_scanned(monkeypatch):
+    _site_with_a_link_to_another_website(monkeypatch)
+
+    result = _scan_fake_site(page_limit=3)
+
+    assert result.scanned_page_urls == ["https://example.com", "https://example.com/other"]
+
+
+def test_a_redirect_to_another_website_is_followed_when_the_user_allows_it(monkeypatch):
+    _site_with_a_link_to_another_website(monkeypatch)
+
+    result = _scan_fake_site(page_limit=3, stay_within_domain=False)
+
+    assert "https://partner.example.org/" in result.scanned_page_urls
+
+
+def test_multi_page_scan_stops_after_too_many_redirects_to_other_websites(monkeypatch):
+    links = [f"/go-{number}" for number in range(200)]
+    _fake_redirecting_site(
+        monkeypatch,
+        root_links=links,
+        redirects={
+            f"https://example.com{link}": f"https://shop{number}.example.org/"
+            for number, link in enumerate(links)
+        },
+    )
+    fake_scan = page_scanner._scan_one_page
+    loaded = []
+
+    def counting_scan(url, options, **kwargs):
+        loaded.append(url)
+        return fake_scan(url, options, **kwargs)
+
+    monkeypatch.setattr(page_scanner, "_scan_one_page", counting_scan)
+
+    result = _scan_fake_site(page_limit=5)
+
+    assert len(loaded) <= 1 + 10
+    assert result.scanned_page_urls == ["https://example.com"]
 
 
 def test_issue_page_url_and_source_are_assigned():
