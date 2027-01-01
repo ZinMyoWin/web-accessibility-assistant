@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.scan import ScanRun
-from app.schemas.scan import ScanIssue
+from app.schemas.scan import ScanIssue, UnscannedPage
 from app.repositories.scan_issue_repository import (
     append_scan_issue_records,
     replace_page_issue_records,
@@ -37,6 +37,7 @@ def update_scan_progress(
     queued_page_urls: list[str] | None = None,
     scanned_page_urls: list[str] | None = None,
     skipped_page_urls: list[str] | None = None,
+    unscanned_pages: list[UnscannedPage] | None = None,
     issues: list[ScanIssue] | None = None,
     worker_attempt: int | None = None,
     completed_page_urls: list[str] | None = None,
@@ -85,6 +86,9 @@ def update_scan_progress(
             ]
         scan_run.skipped_page_urls = _unique_urls(skipped_page_urls)
         scan_run.pages_skipped = len(scan_run.skipped_page_urls)
+    if unscanned_pages is not None:
+        # A retry crawls again from the start, so its own list is the right one.
+        scan_run.unscanned_pages = [page.model_dump() for page in unscanned_pages]
     if issues is not None:
         if not retrying:
             append_scan_issue_records(session, scan_run, issues)

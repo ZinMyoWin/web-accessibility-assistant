@@ -10,7 +10,13 @@ const NO_PAGES_TEXT = "No page-level scan data is available for this report."
 function pageCountsText(pagesData: ReportPageRow[]) {
   const scanned = pagesData.filter((page) => page.status === "pass" || page.status === "issues").length
   const skipped = pagesData.filter((page) => page.status === "skipped").length
-  return `${scanned} scanned · ${skipped} skipped`
+  const unscanned = pagesData.filter((page) => page.status === "unscanned").length
+  return `${scanned} scanned · ${skipped} skipped${unscanned > 0 ? ` · ${unscanned} could not be scanned` : ""}`
+}
+
+/** Skipped and unscanned pages were not checked, so they have no issue numbers. */
+function wasChecked(page: ReportPageRow) {
+  return page.status !== "skipped" && page.status !== "unscanned"
 }
 
 function pageRowKey(page: ReportPageRow) {
@@ -54,15 +60,15 @@ export function PagesTab({ pagesData }: { pagesData: ReportPageRow[] }) {
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <PageStatusBadge page={page} />
                   <span className="text-xs text-muted-foreground">
-                    {page.status === "skipped"
-                      ? "Previously scanned"
-                      : `${page.issues} issue${page.issues !== 1 ? "s" : ""}`}
+                    {page.status === "skipped" && "Previously scanned"}
+                    {page.status === "unscanned" && page.reason}
+                    {wasChecked(page) && `${page.issues} issue${page.issues !== 1 ? "s" : ""}`}
                   </span>
                 </div>
                 <div className="break-all text-sm leading-relaxed text-foreground">
                   {page.url || "Page URL not recorded"}
                 </div>
-                {page.status !== "skipped" && (
+                {wasChecked(page) && (
                   <div className="mt-2 flex flex-wrap gap-1">
                     <SevCount count={page.critical} variant="critical" />
                     <SevCount count={page.serious} variant="serious" />
@@ -111,16 +117,16 @@ function PageIssues({ page }: { page: ReportPageRow }) {
           <div className="mb-2 flex items-center gap-2">
             <PageStatusBadge page={page} />
             <span className="text-xs text-muted-foreground">
-              {page.status === "skipped"
-                ? "Skipped by crawl memory"
-                : `${page.issues} detected issue${page.issues !== 1 ? "s" : ""}`}
+              {page.status === "skipped" && "Skipped by crawl memory"}
+              {page.status === "unscanned" && page.reason}
+              {wasChecked(page) && `${page.issues} detected issue${page.issues !== 1 ? "s" : ""}`}
             </span>
           </div>
           <h3 className="break-all text-base font-medium leading-relaxed text-foreground">
             {page.url || "Page URL not recorded"}
           </h3>
         </div>
-        {page.status !== "skipped" && (
+        {wasChecked(page) && (
           <div className="flex shrink-0 flex-wrap gap-1">
             <SevCount count={page.critical} variant="critical" />
             <SevCount count={page.serious} variant="serious" />
@@ -133,6 +139,10 @@ function PageIssues({ page }: { page: ReportPageRow }) {
       {page.status === "skipped" ? (
         <div className="rounded-[10px] border border-border bg-muted/40 p-4 text-sm leading-relaxed text-muted-foreground">
           This page was not scanned in this run because it was already scanned on the same domain and the crawl-memory preference is enabled.
+        </div>
+      ) : page.status === "unscanned" ? (
+        <div className="rounded-[10px] border border-border bg-muted/40 p-4 text-sm leading-relaxed text-muted-foreground">
+          This page could not be scanned, so its problems are unknown. It does not count for the score.
         </div>
       ) : page.elements.length === 0 ? (
         <div className="rounded-[10px] border border-border bg-muted/40 p-4 text-sm leading-relaxed text-muted-foreground">
@@ -195,6 +205,9 @@ function PageIssues({ page }: { page: ReportPageRow }) {
 function PageStatusBadge({ page }: { page: ReportPageRow }) {
   if (page.status === "skipped") {
     return <Badge variant="moderate" className="text-xs">Skipped</Badge>
+  }
+  if (page.status === "unscanned") {
+    return <Badge variant="moderate" className="text-xs">Not scanned</Badge>
   }
   if (page.status === "unknown") {
     return <Badge variant="serious" className="text-xs">Unassigned findings</Badge>

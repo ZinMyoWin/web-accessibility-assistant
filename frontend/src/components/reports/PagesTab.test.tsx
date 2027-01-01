@@ -29,6 +29,23 @@ describe("PagesTab", () => {
     ).toBeInTheDocument()
   })
 
+  it("shows why a page could not be scanned", () => {
+    const report = mapSavedScanToReportData(
+      makeSavedScanDetail({
+        unscanned_pages: [{ url: "https://example.com/missing", reason: "Page not found (404)" }],
+      })
+    )
+
+    render(<PagesTab pagesData={report.pagesData} />)
+
+    expect(screen.getByText("2 scanned · 1 skipped · 1 could not be scanned")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: /https:\/\/example.com\/missing/ }))
+    expect(screen.getByRole("heading", { name: "https://example.com/missing" })).toBeInTheDocument()
+    expect(screen.getByText(/This page could not be scanned, so its problems are unknown/)).toBeInTheDocument()
+    expect(screen.getAllByText("Page not found (404)").length).toBeGreaterThan(0)
+    expect(screen.queryByText(/no issues were detected/)).not.toBeInTheDocument()
+  })
+
   it("shows an empty state when no page data is available", () => {
     render(<PagesTab pagesData={[]} />)
 

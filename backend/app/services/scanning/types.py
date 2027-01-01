@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable
 
-from app.schemas.scan import ScanIssue
+from app.schemas.scan import ScanIssue, UnscannedPage
 
 
 # These answers are temporary, although their codes start with 4.
@@ -82,6 +82,7 @@ class CrawlQueueState:
     scanned_page_urls: list[str]
     skipped_page_urls: list[str]
     issues: tuple[ScanIssue, ...] = ()
+    unscanned_pages: tuple[UnscannedPage, ...] = ()
 
 
 @dataclass(frozen=True)

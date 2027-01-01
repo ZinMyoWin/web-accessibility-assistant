@@ -1,3 +1,5 @@
+import type { UnscannedPage } from "@/lib/saved-scans"
+
 export type IssueSeverity = "high" | "medium" | "low"
 
 export type ProgressState = "idle" | "active" | "waiting" | "done" | "error" | "cancelled"
@@ -36,6 +38,7 @@ export type ScanResponse = {
   pages_skipped: number
   scanned_page_urls: string[]
   skipped_page_urls: string[]
+  unscanned_pages?: UnscannedPage[]
   queued_page_urls: string[]
   excluded_page_urls: string[]
   current_page_url: string | null

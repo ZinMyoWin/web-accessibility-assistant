@@ -87,6 +87,7 @@ def _build_queue_control(
             queued_page_urls=state.queued_page_urls,
             scanned_page_urls=state.scanned_page_urls,
             skipped_page_urls=state.skipped_page_urls,
+            unscanned_pages=list(state.unscanned_pages),
             issues=list(state.issues),
             worker_attempt=worker_attempt,
             completed_page_urls=state.scanned_page_urls[published_page_count:],

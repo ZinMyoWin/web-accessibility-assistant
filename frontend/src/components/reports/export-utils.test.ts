@@ -22,6 +22,14 @@ describe("CSV report", () => {
     expect(csv).toContain(`'+1,high,1.1.1,"'-2\r\nnext"`)
   })
 
+  it("gives the reason for a page that could not be scanned", () => {
+    const report = mapSavedScanToReportData(makeSavedScanDetail({
+      unscanned_pages: [{ url: "https://example.com/missing", reason: "Page not found (404)" }],
+    }))
+
+    expect(buildCSV(report)).toContain("https://example.com/missing,unscanned,0,0,0,0,0,Page not found (404)")
+  })
+
   it("leaves out the suggestions table when there are none", () => {
     const report = mapSavedScanToReportData(makeSavedScanDetail())
     expect(buildCSV({ ...report, aiSuggestions: [] })).not.toContain("AI Repair Suggestions")

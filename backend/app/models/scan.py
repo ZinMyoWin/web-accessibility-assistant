@@ -34,6 +34,8 @@ class ScanRun(Base):
     pages_skipped: Mapped[int] = mapped_column(sa.Integer, default=0, nullable=True)
     scanned_page_urls: Mapped[list[str] | None] = mapped_column(sa.JSON, nullable=True)
     skipped_page_urls: Mapped[list[str] | None] = mapped_column(sa.JSON, nullable=True)
+    # Pages that were found but could not be checked: [{"url": ..., "reason": ...}]
+    unscanned_pages: Mapped[list[dict[str, str]] | None] = mapped_column(sa.JSON, nullable=True)
     queued_page_urls: Mapped[list[str] | None] = mapped_column(sa.JSON, nullable=True)
     excluded_page_urls: Mapped[list[str] | None] = mapped_column(sa.JSON, nullable=True)
     current_page_url: Mapped[str | None] = mapped_column(sa.Text, nullable=True)

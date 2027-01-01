@@ -84,6 +84,7 @@ def save_completed_scan(
         pages_skipped=result.pages_skipped,
         scanned_page_urls=result.scanned_page_urls,
         skipped_page_urls=result.skipped_page_urls,
+        unscanned_pages=[page.model_dump() for page in result.unscanned_pages],
         queued_page_urls=[],
         excluded_page_urls=[],
         current_page_url=None,
@@ -301,6 +302,7 @@ def complete_running_scan(
     scan_run.pages_skipped = result.pages_skipped
     scan_run.scanned_page_urls = result.scanned_page_urls
     scan_run.skipped_page_urls = result.skipped_page_urls
+    scan_run.unscanned_pages = [page.model_dump() for page in result.unscanned_pages]
     scan_run.queued_page_urls = []
     scan_run.current_page_url = None
     scan_run.completed_at = completed_at

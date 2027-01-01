@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 from urllib.request import Request
 from urllib.robotparser import RobotFileParser
 
-from app.schemas.scan import ScanIssue, ScanPageResponse, ScanSummary
+from app.schemas.scan import ScanIssue, ScanPageResponse, ScanSummary, UnscannedPage
 from app.utils.url_utils import open_scan_url, validate_public_http_url
 from app.services.scanning.types import (
     CrawlQueueControl,
@@ -354,6 +354,18 @@ def _crawl_pages(
     root_host = urlparse(root_result.final_url).hostname
     skipped_urls: set[str] = set()
     dropped_pages = 0
+    # Why a page that was found is missing from the results.
+    unscanned: dict[str, str] = {}
+
+    def publish_progress(current_page_url: str | None) -> None:
+        _publish_queue_state(
+            queue_control,
+            current_page_url=current_page_url,
+            queued_pages=queued_pages,
+            scanned_pages=scanned_pages,
+            skipped_urls=skipped_urls,
+            unscanned=unscanned,
+        )
 
     if options.crawl_depth > 1:
         next_queue, _ = _build_next_page_queue(
@@ -367,13 +379,7 @@ def _crawl_pages(
         )
         queued_pages.extend(next_queue)
         queued_pages = _apply_queue_control(queued_pages, queue_control)
-    _publish_queue_state(
-        queue_control,
-        current_page_url=None,
-        queued_pages=queued_pages,
-        scanned_pages=scanned_pages,
-        skipped_urls=skipped_urls,
-    )
+    publish_progress(None)
 
     while queued_pages and len(scanned_pages) < options.page_limit:
         _raise_if_cancelled(queue_control)
@@ -396,16 +402,11 @@ def _crawl_pages(
         if normalized_candidate in visited_urls:
             continue
 
-        _publish_queue_state(
-            queue_control,
-            current_page_url=candidate_url,
-            queued_pages=queued_pages,
-            scanned_pages=scanned_pages,
-            skipped_urls=skipped_urls,
-        )
+        publish_progress(candidate_url)
 
         if options.respect_robots_txt and not _is_allowed_by_robots(candidate_url, robots_cache):
             visited_urls.add(normalized_candidate)
+            unscanned[candidate_url] = "Blocked by the website's robots.txt file"
             continue
 
         opened_page = preloader.take(candidate_url)
@@ -432,8 +433,12 @@ def _crawl_pages(
                 browser_session=browser_session,
                 **early_page,
             )
-        except ScanError:
+        except ScanError as exc:
             visited_urls.add(normalized_candidate)
+            unscanned[candidate_url] = (
+                "Page not found (404)" if exc.status_code == 404 else exc.message
+            )
+            publish_progress(None)
             continue
 
         visited_urls.add(normalized_candidate)
@@ -452,14 +457,10 @@ def _crawl_pages(
             and not _is_same_host(page_result.final_url, root_host)
         )
         if is_repeat or left_website:
+            if left_website:
+                unscanned[candidate_url] = "The link leads to another website"
             # Clear the current page, or the screen keeps showing the dropped link.
-            _publish_queue_state(
-                queue_control,
-                current_page_url=None,
-                queued_pages=queued_pages,
-                scanned_pages=scanned_pages,
-                skipped_urls=skipped_urls,
-            )
+            publish_progress(None)
             dropped_pages += 1
             if dropped_pages >= _max_dropped_pages(options.page_limit):
                 logger.warning(
@@ -469,13 +470,7 @@ def _crawl_pages(
                 break
             continue
         scanned_pages.append(page_result)
-        _publish_queue_state(
-            queue_control,
-            current_page_url=None,
-            queued_pages=queued_pages,
-            scanned_pages=scanned_pages,
-            skipped_urls=skipped_urls,
-        )
+        publish_progress(None)
 
         if depth + 1 >= options.crawl_depth or len(scanned_pages) >= options.page_limit:
             continue
@@ -491,13 +486,7 @@ def _crawl_pages(
         )
         queued_pages.extend(next_queue)
         queued_pages = _apply_queue_control(queued_pages, queue_control)
-        _publish_queue_state(
-            queue_control,
-            current_page_url=None,
-            queued_pages=queued_pages,
-            scanned_pages=scanned_pages,
-            skipped_urls=skipped_urls,
-        )
+        publish_progress(None)
 
     all_issues = [issue for page in scanned_pages for issue in page.issues]
     summary = _build_summary(all_issues)
@@ -510,11 +499,28 @@ def _crawl_pages(
         pages_skipped=len(skipped_urls),
         scanned_page_urls=[page.final_url for page in scanned_pages],
         skipped_page_urls=sorted(skipped_urls),
+        unscanned_pages=_unscanned_pages(unscanned, scanned_pages),
         queued_page_urls=[],
         current_page_url=None,
         summary=summary,
         issues=all_issues,
     )
+
+
+def _unscanned_pages(
+    unscanned: dict[str, str], scanned_pages: list[PageScanResult]
+) -> list[UnscannedPage]:
+    """List the pages without a result.
+
+    An address that failed can still be scanned later, through a link that
+    redirects to it. Then it is not missing anymore.
+    """
+    scanned_urls = {_normalize_url(page.final_url) for page in scanned_pages}
+    return [
+        UnscannedPage(url=url, reason=reason)
+        for url, reason in unscanned.items()
+        if _normalize_url(url) not in scanned_urls
+    ]
 
 
 def _pages_to_preload(
@@ -544,6 +550,7 @@ def _publish_queue_state(
     queued_pages: list[tuple[str, int]],
     scanned_pages: list[PageScanResult],
     skipped_urls: set[str],
+    unscanned: dict[str, str] | None = None,
 ) -> None:
     if queue_control is None or queue_control.publish is None:
         return
@@ -554,6 +561,7 @@ def _publish_queue_state(
             scanned_page_urls=[page.final_url for page in scanned_pages],
             skipped_page_urls=sorted(skipped_urls),
             issues=tuple(issue for page in scanned_pages for issue in page.issues),
+            unscanned_pages=tuple(_unscanned_pages(unscanned or {}, scanned_pages)),
         )
     )
 

@@ -99,6 +99,7 @@ export function mapSavedScanToScanResponse(scan: SavedScanDetail): ScanResponse 
     pages_skipped: scan.pages_skipped,
     scanned_page_urls: scan.scanned_page_urls,
     skipped_page_urls: scan.skipped_page_urls,
+    unscanned_pages: scan.unscanned_pages,
     queued_page_urls: scan.queued_page_urls,
     excluded_page_urls: scan.excluded_page_urls,
     current_page_url: scan.current_page_url,

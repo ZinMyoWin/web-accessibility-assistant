@@ -127,6 +127,7 @@ def to_saved_scan_list_item(
         scanned_page_urls=scan_run.scanned_page_urls
         or _fallback_scanned_page_urls(scan_run, issue_page_urls),
         skipped_page_urls=scan_run.skipped_page_urls or [],
+        unscanned_pages=scan_run.unscanned_pages or [],
         queued_page_urls=scan_run.queued_page_urls or [],
         excluded_page_urls=scan_run.excluded_page_urls or [],
         current_page_url=scan_run.current_page_url,

@@ -8,7 +8,7 @@ from app.models.auth import User
 import app.models.preferences  # noqa: F401
 from app.models.scan import ScanIssueRecord, ScanRun
 from app.repositories import scan_repository
-from app.schemas.scan import ScanIssue, ScanPageResponse, ScanSummary
+from app.schemas.scan import ScanIssue, ScanPageResponse, ScanSummary, UnscannedPage
 
 
 def _session():
@@ -351,3 +351,36 @@ def test_queue_controls_do_not_update_another_users_scan():
     )
 
     assert updated is None
+
+
+def test_unscanned_pages_are_saved_during_and_after_a_scan():
+    missing = UnscannedPage(url="https://example.com/missing", reason="Page not found (404)")
+    blocked = UnscannedPage(url="https://example.com/private", reason="Blocked")
+    with _session() as session:
+        scan_run = _scan_run(worker_attempts=0)
+        session.add(scan_run)
+        session.commit()
+
+        scan_repository.update_scan_progress(session, scan_run.id, unscanned_pages=[missing])
+        assert scan_repository.to_saved_scan_response(scan_run).unscanned_pages == [missing]
+
+        now = datetime.now(UTC)
+        result = ScanPageResponse(
+            url="https://example.com",
+            scanned_at=now.isoformat(),
+            mode="multi",
+            unscanned_pages=[missing, blocked],
+            summary=ScanSummary(total_issues=0, high=0, medium=0, low=0),
+            issues=[],
+        )
+        scan_repository.complete_running_scan(session, scan_run.id, result=result, completed_at=now)
+        assert scan_repository.to_saved_scan_response(scan_run).unscanned_pages == [missing, blocked]
+
+
+def test_scans_from_before_this_field_have_no_unscanned_pages():
+    with _session() as session:
+        scan_run = _scan_run(unscanned_pages=None)
+        session.add(scan_run)
+        session.commit()
+
+        assert scan_repository.to_saved_scan_response(scan_run).unscanned_pages == []

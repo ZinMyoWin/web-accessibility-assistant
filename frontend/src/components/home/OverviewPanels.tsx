@@ -17,6 +17,8 @@ export function OverviewPanels({
   categories,
   result,
 }: OverviewPanelsProps) {
+  const unscannedPages = result?.unscanned_pages ?? []
+
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
       <section className="rounded-2xl border border-border bg-card p-5 sm:p-6">
@@ -113,6 +115,12 @@ export function OverviewPanels({
                   emptyLabel="No pages were skipped in this run."
                   urls={result.skipped_page_urls}
                 />
+                {unscannedPages.length > 0 && (
+                  <CoverageList
+                    label="Pages that could not be scanned"
+                    urls={unscannedPages.map((page) => `${page.url}: ${page.reason}`)}
+                  />
+                )}
               </div>
             )}
             {result.scan_id && (
@@ -146,7 +154,7 @@ function CoverageList({
   urls,
 }: {
   label: string
-  emptyLabel: string
+  emptyLabel?: string
   urls: string[]
 }) {
   return (
