@@ -1,7 +1,7 @@
 "use client"
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react"
-import { API_BASE_URL, authHeaders } from "@/lib/api"
+import { apiFetch } from "@/lib/api"
 import { useAuth } from "@/lib/contexts/AuthContext"
 
 export interface AppPreferences {
@@ -114,9 +114,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       setIsLoading(true)
       setError(null)
       try {
-        const response = await fetch(`${API_BASE_URL}/preferences`, {
-          headers: authHeaders(token),
-        })
+        const response = await apiFetch("/preferences", token)
         if (!response.ok) {
           throw new Error("Failed to load preferences.")
         }
@@ -149,11 +147,9 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
     }
 
     try {
-      const response = await fetch(`${API_BASE_URL}/preferences`, {
+      const response = await apiFetch("/preferences", token, {
         method: "PUT",
-        headers: authHeaders(token, {
-          "Content-Type": "application/json",
-        }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
 
@@ -173,10 +169,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       throw new Error("Authentication required.")
     }
 
-    const response = await fetch(`${API_BASE_URL}/scans`, {
-      method: "DELETE",
-      headers: authHeaders(token),
-    })
+    const response = await apiFetch("/scans", token, { method: "DELETE" })
     if (!response.ok) {
       throw new Error("Failed to clear scan history.")
     }
@@ -187,10 +180,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       throw new Error("Authentication required.")
     }
 
-    const response = await fetch(`${API_BASE_URL}/preferences/reset`, {
-      method: "POST",
-      headers: authHeaders(token),
-    })
+    const response = await apiFetch("/preferences/reset", token, { method: "POST" })
     if (!response.ok) {
       throw new Error("Failed to reset preferences.")
     }

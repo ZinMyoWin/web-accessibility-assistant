@@ -8,9 +8,9 @@ import {
   pollScanUntilComplete,
   mapSavedScanToScanResponse,
 } from "@/lib/scan-polling"
-import { API, EMPTY_SUMMARY } from "@/components/home/constants"
+import { EMPTY_SUMMARY } from "@/components/home/constants"
 import type { ScanResponse } from "@/components/home/types"
-import { authHeaders } from "@/lib/api"
+import { apiFetch } from "@/lib/api"
 import { getApiErrorMessage } from "@/lib/api-error"
 import { useAuth } from "@/lib/contexts/AuthContext"
 import type { AppPreferences } from "@/lib/contexts/PreferencesContext"
@@ -125,10 +125,10 @@ export function useDashboardScan() {
     let pendingScanId: string | null | undefined
 
     try {
-      const response = await fetch(`${API}/scan/page`, {
+      const response = await apiFetch("/scan/page", token, {
         method: "POST",
         signal: controller.signal,
-        headers: authHeaders(token, { "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           url: address,
           mode,

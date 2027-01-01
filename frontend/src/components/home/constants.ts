@@ -1,7 +1,4 @@
 import type { IssueSeverity, ProgressState, ScanSummary } from "@/components/home/types"
-import { API_BASE_URL } from "@/lib/api"
-
-export const API = API_BASE_URL
 
 export const EMPTY_SUMMARY: ScanSummary = {
   total_issues: 0,
