@@ -32,6 +32,9 @@ export async function fetchSavedScans(
   if (query.q) {
     url.searchParams.set("q", query.q)
   }
+  if (query.sort) {
+    url.searchParams.set("sort", query.sort)
+  }
 
   const response = await fetch(url.toString(), {
     headers: authHeaders(token),

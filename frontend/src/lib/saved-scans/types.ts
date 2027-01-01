@@ -80,12 +80,15 @@ export type SavedScanDetail = SavedScanListItem & {
   issues: SavedScanIssue[]
 }
 
+export type SavedScanSort = "newest" | "oldest" | "most" | "fewest"
+
 export type SavedScanQuery = {
   limit?: number
   offset?: number
   status?: SavedScanStatus
   mode?: SavedScanMode
   q?: string
+  sort?: SavedScanSort
 }
 
 export type IssueListItem = {

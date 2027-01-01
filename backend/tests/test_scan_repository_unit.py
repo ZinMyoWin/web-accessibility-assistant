@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -384,3 +385,34 @@ def test_scans_from_before_this_field_have_no_unscanned_pages():
         session.commit()
 
         assert scan_repository.to_saved_scan_response(scan_run).unscanned_pages == []
+
+
+@pytest.mark.parametrize(
+    ("sort", "first_page"),
+    [
+        ("newest", ["d", "c"]),
+        ("oldest", ["a", "b"]),
+        ("most", ["a", "d"]),
+        # "b" and "c" have the same number of issues, so the newer one is first.
+        ("fewest", ["c", "b"]),
+    ],
+)
+def test_the_scan_list_is_sorted_before_it_is_cut_into_pages(sort, first_page):
+    session = _session()
+    user_id = uuid4()
+    for day, (name, issues) in enumerate([("a", 90), ("b", 1), ("c", 1), ("d", 5)], start=1):
+        session.add(
+            _scan_run(
+                user_id=user_id,
+                requested_url=f"https://{name}",
+                total_issues=issues,
+                started_at=datetime(2026, 1, day, tzinfo=UTC),
+            )
+        )
+    session.commit()
+
+    response = scan_repository.list_saved_scans(
+        session, user_id=user_id, limit=2, offset=0, sort=sort
+    )
+
+    assert [item.requested_url for item in response.items] == [f"https://{name}" for name in first_page]
