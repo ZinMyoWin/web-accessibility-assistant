@@ -1,6 +1,6 @@
 # Second bug hunt (31 December 2026)
 
-This file lists 25 bugs that the [first audit](2026-12-30-full-project-audit.md) did not find. **The 7 serious bugs are fixed, and H9 with them. The other 17 are still open.** What was done stands under [Fix results](#fix-results). For each bug you can read what the user sees, why it happens, how it was proved, and how to fix it.
+This file lists 25 bugs that the [first audit](2026-12-30-full-project-audit.md) did not find. **All 7 serious bugs and all 10 medium bugs are fixed, and H9 with them. The other 7 are small and still open.** What was done stands under [Fix results](#fix-results). For each bug you can read what the user sees, why it happens, how it was proved, and how to fix it.
 
 The first audit used the letters A to F. This one continues with G, H and I, so every bug has its own name.
 
@@ -22,7 +22,7 @@ The first audit used the letters A to F. This one continues with G, H and I, so 
 | Importance | Bugs | Count | Fixed |
 | --- | --- | ---: | --- |
 | High: wrong results, or a main feature that does not work | G1, G2, G3, G6, H1, H2, I1 | 7 | all 7 |
-| Medium: a problem in some situations | G4, G5, H3, H4, H5, H6, H7, I2, I3, I4 | 10 | none yet |
+| Medium: a problem in some situations | G4, G5, H3, H4, H5, H6, H7, I2, I3, I4 | 10 | all 10 |
 | Low: small or rare | H8, H9, H10, H11, H12, I5, I6, I7 | 8 | H9 |
 
 ## How it was tested
@@ -56,14 +56,14 @@ The first audit used the letters A to F. This one continues with G, H and I, so 
 - **Proof:** three links led to `/target`, two of them through a redirect. The result was 5 pages, and 3 of them were `/target`. Its one problem was counted 3 times.
 - **Fix:** after a page has loaded, compare its final address with the pages already scanned, and drop it when it is a repeat. Place: `_crawl_pages` in `backend/app/services/page_scanner.py`.
 
-### G4 (Medium): "Stay within same domain" can be bypassed by a redirect
+### G4 (Medium, fixed): "Stay within same domain" can be bypassed by a redirect
 
 - **What the user sees:** pages of another website appear in the results.
 - **Why:** the check looks at the link, not at the address where the link ends.
 - **Proof:** with the setting on, a link that redirected from `127.0.0.1` to `localhost` was scanned. The scanner sees these as two different websites.
 - **Fix:** check the final address too. This belongs in the same place as G3.
 
-### G5 (Medium): pages that could not be scanned disappear silently
+### G5 (Medium, fixed): pages that could not be scanned disappear silently
 
 - **What the user sees:** fewer pages than expected, and no reason.
 - **Why:** when a page is broken, or when the website's `robots.txt` file forbids it, the scanner moves on without writing that down.
@@ -94,35 +94,35 @@ The first audit used the letters A to F. This one continues with G, H and I, so 
 - **Proof:** a report with 3 problems on 3 pages had only 1 problem card in print view.
 - **Fix:** add a print-only part that lists all pages. Place: `frontend/src/components/reports/PagesTab.tsx`.
 
-### H3 (Medium): sorting the scan history sorts only the 10 scans on the screen
+### H3 (Medium, fixed): sorting the scan history sorts only the 10 scans on the screen
 
 - **What the user sees:** "Most issues" does not show the scan with the most issues, and "Oldest first" does not show the oldest scan.
 - **Why:** the API always sends the 10 newest scans. The website sorts those 10 afterwards.
 - **Proof:** of 15 scans, the oldest one had 90 issues. It was not on page 1 for either choice.
 - **Fix:** send the chosen order to the API and let the database sort. Place: `list_saved_scans` in `scan_history_repository.py`, `api/scans.py` and the scan history page.
 
-### H4 (Medium): one short network problem stops the progress display
+### H4 (Medium, fixed): one short network problem stops the progress display
 
 - **What the user sees:** "Failed to fetch" and "Could not check scan status", although the scan is still running well.
 - **Why:** the website asks "are you finished?" again and again. After one failed question it gives up.
 - **Proof:** one single status request was blocked. The page stopped, while the scan was still running on the server.
 - **Fix:** try again a few times, with a growing pause, before giving up. Place: `pollScanUntilComplete` in `frontend/src/lib/scan-polling.ts`.
 
-### H5 (Medium): a running scan is lost from view when you change page
+### H5 (Medium, fixed): a running scan is lost from view when you change page
 
 - **What the user sees:** start a scan, open another page and come back. The dashboard says "Ready to scan". The history page says "Running" until you reload it, even when the scan is finished.
 - **Why:** the dashboard remembers its scan only while it is open. The history page loads its list once.
 - **Proof:** done in the browser. Six seconds after the scan ended, the history page still said "Running". After a reload it was correct.
 - **Fix:** when the dashboard opens, ask the API for a scan that is still running and follow it. On the history page, refresh the list while a scan is running.
 
-### H6 (Medium): a setting changed while saving is lost
+### H6 (Medium, fixed): a setting changed while saving is lost
 
 - **What the user sees:** click Save, then quickly change another setting. When "Preferences saved" appears, the second change jumps back.
 - **Why:** when the save ends, the page replaces everything on the screen with the server's answer. That answer does not know about the second change.
 - **Proof:** saving was slowed down to 2.5 seconds. The second switch went from off to on, and back to off after the save.
 - **Fix:** keep changes that were made after the click, or lock the form while it saves. Place: `handleSave` in the preferences page.
 
-### H7 (Medium): when your login ends, you stay on a broken page
+### H7 (Medium, fixed): when your login ends, you stay on a broken page
 
 - **What the user sees:** "Invalid or expired session." with empty data and no button to log in. This also happens on your other devices after a password reset, because a reset ends all old logins.
 - **Why:** the website has its own login ticket and does not notice that the API ended the session.
@@ -148,7 +148,7 @@ The first audit used the letters A to F. This one continues with G, H and I, so 
 - **Proof:** 16 AI requests were sent together, and each took 12 seconds. Another user, who only opened the scan list, waited 11.6 seconds. Normally that took 0.6 seconds in this test.
 - **Fix:** give the connection back before calling the AI service and take a new one to save the answer. Also add a limit per user. Place: `backend/app/api/repairs.py`.
 
-### I2 (Medium): after a restart, a scan can stay "Running" for ever
+### I2 (Medium, fixed): after a restart, a scan can stay "Running" for ever
 
 - **What the user sees:** a scan that never ends and that Cancel cannot stop.
 - **Why:** in `background` mode the scan runs inside the API program. When that program stops, nobody is left to finish the scan. The clean-up only knows scans from the separate worker.
@@ -156,14 +156,14 @@ The first audit used the letters A to F. This one continues with G, H and I, so 
 - **Proof:** the API was stopped during a scan and started again. The scan stayed "running". Cancel was accepted but changed nothing, even when the scan looked 3 days old.
 - **Fix:** when the API starts in `background` mode, mark unfinished scans as failed with the message "The server restarted. Please scan again."
 
-### I3 (Medium): unusual answers from the AI service crash the request
+### I3 (Medium, fixed): unusual answers from the AI service crash the request
 
 - **What the user sees:** a general error, when "the AI service is busy" or "the key is not valid" would help.
 - **Why:** the code expects one exact form of answer.
 - **Proof:** eight unusual answers were tried. Seven gave status 500, for example a web page in place of data, an error written as plain text, and a "confidence" text longer than the 32 characters that fit in the database.
 - **Fix:** check the form of each answer and always end with a clear message (status 502). Change an unknown confidence to "medium". Place: `backend/app/services/repair_suggestion_service.py`.
 
-### I4 (Medium): clicking "Sign up" twice can show a server error
+### I4 (Medium, fixed): clicking "Sign up" twice can show a server error
 
 - **What the user sees:** an error, although the account was created.
 - **Why:** this is a race. Every request first checks whether the email address exists, and they all see "no". The database then accepts only the first.
@@ -194,22 +194,36 @@ Each fix started with a test that failed because of the bug. Afterwards the trie
 | G2: comparison | "Resolved (2)", although nothing was fixed | "Resolved (0)", and the 2 other pages stand under "Not checked this time" |
 | G3: repeated page | 5 pages, 3 of them the same | 3 different pages, and the problem is counted once |
 | G6: rule number | "WCAG 2.0 A"; groups 1, 2, 0, 0 | "WCAG 1.1.1", "WCAG 4.1.2", "WCAG 3.1.1"; groups 1, 0, 1, 1 |
+| G4: redirect to another website | A page of the other website was scanned | It is not scanned, and stands in the report with the reason "The link leads to another website" |
+| G5: pages that could not be scanned | 2 pages, no message | "2 scanned · 0 skipped · 2 could not be scanned", each with its reason: "Page not found (404)" and "Blocked by the website's robots.txt file" |
 | H1: `example.com` | `[object Object]` | The scan starts with `https://example.com`. A wrong address gives "Enter a valid website address, for example https://example.com." |
 | H2: print and PDF | The problems of 1 page | The problems of all pages, whichever tab is open |
+| H3: order of the history | Of 15 scans, the one with 90 issues was not on page 1 | It is the first one for "Most issues" and for "Oldest first" |
+| H4: short network problem | One failed request stopped the display | 3 requests failed in 4.5 seconds. No error was shown, and the page followed the scan to its end |
+| H5: leave and come back | "Ready to scan", and "Running" in the history until a reload | The dashboard follows the scan again, and the history updates itself |
+| H6: change while saving | The second change jumped back | It stays, and "You have unsaved changes" is shown |
+| H7: ended login | Only an error text | The login page says "Your login has ended. Log in again to continue." After the login you are back on the same page |
 | H9: server answers with a web page | "Unexpected token '<'" | "The server is not available right now. It may be starting up. Try again in a minute." |
 | I1: slow AI | Another user waited 11.1 seconds | 0.3 seconds. Each user can start 10 AI requests per minute (`RATE_LIMIT_REPAIR_PER_MINUTE`) |
+| I2: restart during a scan | "Running" for ever | "The server restarted. Please scan again." A scan that you had asked to cancel becomes "Cancelled" |
+| I3: unusual AI answers | 7 of 8 gave status 500 | 10 answers were tried, none gave status 500. An answer that we can use is saved. The others give status 502 with a clear message |
+| I4: double sign-up | 16 of 20 gave status 500 | 4 accounts were made, and the other 16 requests got "An account with this email already exists". Five Google logins at once gave one account |
 
 ### Good to know
 
 - **Old scans keep their old results.** The fixes work for new scans. A site that you scanned with WCAG 2.2 before can now show "New Issues" although nobody changed it, because the scanner now looks for more problems.
-- **A repeated page is still loaded before it is dropped.** The scanner only knows the final address after loading. To protect the scanned website, a scan stops after a number of repeats (twice the page limit, and at least 10).
+- **A page that is dropped is still loaded first.** This is true for a repeated page and for a page on another website, because the scanner only knows the final address after loading. To protect the scanned website, a scan stops after a number of dropped pages (twice the page limit, and at least 10).
+- **Old scans do not know which pages could not be scanned.** The new database column `unscanned_pages` (migration f078) is empty for them.
+- **The connection may be gone for about half a minute.** After that, the dashboard still says "Could not check scan status", and the scan goes on at the server.
+- **A single-page scan in `background` mode cannot be found again** after you leave the page, because it is saved only when it is finished. It appears in the history then. In `worker` mode it can be followed.
+- **Use one API program per database in `background` mode.** When one of them starts, it ends all unfinished background scans, also those of the other one. Scans of a worker are never touched.
 - **Problems without a rule number**, such as general good advice, are still counted under "Robust". That was so before, and is a choice to make later.
 - **A waiting AI request still uses one of the server's 40 workers.** Workers handle requests, and they are not the same as database connections. With very many users at once this could become the next limit.
 - **A single-page scan also keeps its database connection while it runs**, but only in `background` mode. The live server should use `worker` mode, where this does not happen. Place: `backend/app/api/scans.py`.
 
 ## Suggested order for fixing
 
-The 7 serious bugs and H9 are done. This was the full order:
+The 7 serious bugs, the 10 medium bugs and H9 are done. Only number 5 is left, without H9. This was the full order:
 
 1. **Correct results first:** G1, G6, G3 with G4, and G2. A tool that measures accessibility must be right.
 2. **What every user meets:** H1 with H9, H2 and H3.

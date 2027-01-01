@@ -36,7 +36,7 @@ The login page passes the query's callback value to the router; this guide does 
 | `scrollToSection(id)` | Sets active section and asks the matching DOM element to scroll smoothly into view. | Used by [PreferencesNav](../../frontend/src/components/preferences/PreferencesNav.tsx); active selection follows clicks, not an observed scroll position. |
 | `showToast(message)` | Shows a message, replacing any existing timer, then clears it after 2.8 seconds. | Local UI state. |
 
-[SaveBar](../../frontend/src/components/preferences/SaveBar.tsx) receives `dirty`, `onSave`, and `onDiscard`; it shows save/discard controls only while dirty. [SectionCard and FieldRow](../../frontend/src/components/preferences/SectionCard.tsx) are reusable layout/label wrappers and do not persist data.
+[SaveBar](../../frontend/src/components/preferences/SaveBar.tsx) receives `dirty`, `onSave`, and `onDiscard`; it shows save/discard controls only while dirty. [SectionCard and FieldRow](../../frontend/src/components/preferences/SectionCard.tsx) are reusable layout/label wrappers and do not persist data. It also receives `saving`: both buttons are locked while a save is running, so nobody can save twice.
 
 ## Preference section callbacks
 

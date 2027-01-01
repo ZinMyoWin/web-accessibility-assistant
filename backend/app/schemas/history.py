@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 
-from app.schemas.scan import ScanIssue, ScanSummary
+from app.schemas.scan import ScanIssue, ScanSummary, UnscannedPage
 
 
 class SavedScanListItem(BaseModel):
@@ -16,6 +16,7 @@ class SavedScanListItem(BaseModel):
     pages_skipped: int = 0
     scanned_page_urls: list[str] = Field(default_factory=list)
     skipped_page_urls: list[str] = Field(default_factory=list)
+    unscanned_pages: list[UnscannedPage] = Field(default_factory=list)
     queued_page_urls: list[str] = Field(default_factory=list)
     excluded_page_urls: list[str] = Field(default_factory=list)
     current_page_url: str | None = None

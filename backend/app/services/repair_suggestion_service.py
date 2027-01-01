@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from typing import Any
 
 import httpx
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.repositories.repair_suggestion_repository import (
     RepairSuggestionDraft,
@@ -21,6 +23,7 @@ DEFAULT_REPAIR_SUGGESTION_MODELS = {
 }
 OPENAI_RESPONSES_API_URL = "https://api.openai.com/v1/responses"
 DEEPSEEK_CHAT_COMPLETIONS_API_URL = "https://api.deepseek.com/chat/completions"
+_UNREADABLE_ANSWER = "The AI provider sent an answer that we cannot read. Try again later."
 
 
 class RepairSuggestionAiOutput(BaseModel):
@@ -31,6 +34,13 @@ class RepairSuggestionAiOutput(BaseModel):
     after_code: str | None = None
     confidence: str = "medium"
     limitations: str | None = None
+
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def _use_a_known_confidence(cls, value: Any) -> str:
+        """The AI can answer anything here, but the database expects one short word."""
+        word = value.strip().lower() if isinstance(value, str) else ""
+        return word if word in {"high", "medium", "low"} else "medium"
 
 
 REPAIR_SUGGESTION_SCHEMA = {
@@ -124,7 +134,7 @@ def _generate_with_openai(
         api_key=api_key,
         payload=payload,
     )
-    return _draft_from_output_text(_extract_openai_output_text(response_body))
+    return _draft_from_output_text(_read_answer(_extract_openai_output_text, response_body))
 
 
 def _generate_with_deepseek(
@@ -158,10 +168,12 @@ def _generate_with_deepseek(
         api_key=api_key,
         payload=payload,
     )
-    return _draft_from_output_text(_extract_chat_completion_output_text(response_body))
+    return _draft_from_output_text(
+        _read_answer(_extract_chat_completion_output_text, response_body)
+    )
 
 
-def _post_ai_request(*, url: str, api_key: str, payload: dict) -> dict:
+def _post_ai_request(*, url: str, api_key: str, payload: dict) -> Any:
     try:
         response = httpx.post(
             url,
@@ -180,7 +192,28 @@ def _post_ai_request(*, url: str, api_key: str, payload: dict) -> dict:
         raise RepairSuggestionGenerationError(
             "Could not reach the AI provider. Try again later."
         ) from exc
-    return response.json()
+    except UnicodeEncodeError as exc:
+        raise RepairSuggestionGenerationError(
+            "Your API key contains characters that are not allowed. Check it in Preferences."
+        ) from exc
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise RepairSuggestionGenerationError(_UNREADABLE_ANSWER) from exc
+
+
+def _read_answer(extract: Callable[[Any], Any], response_body: Any) -> str | None:
+    """Find the text in an answer, whatever form the answer has.
+
+    The AI service is not ours, so any part can be missing or of another type.
+    """
+    try:
+        text = extract(response_body)
+    except (AttributeError, LookupError, TypeError) as exc:
+        raise RepairSuggestionGenerationError(_UNREADABLE_ANSWER) from exc
+    if text is not None and not isinstance(text, str):
+        raise RepairSuggestionGenerationError(_UNREADABLE_ANSWER)
+    return text
 
 
 def _draft_from_output_text(output_text: str | None) -> RepairSuggestionDraft:
@@ -195,9 +228,9 @@ def _draft_from_output_text(output_text: str | None) -> RepairSuggestionDraft:
         ) from exc
 
     return RepairSuggestionDraft(
-        explanation=parsed.explanation,
-        impact=parsed.impact,
-        recommended_fix=parsed.recommended_fix,
+        explanation=_without_zero_characters(parsed.explanation),
+        impact=_without_zero_characters(parsed.impact),
+        recommended_fix=_without_zero_characters(parsed.recommended_fix),
         before_code=_blank_to_none(parsed.before_code),
         after_code=_blank_to_none(parsed.after_code),
         confidence=parsed.confidence,
@@ -255,7 +288,7 @@ def _build_prompt(group: RepairSuggestionGroup) -> str:
     )
 
 
-def _extract_openai_output_text(response_body: dict) -> str | None:
+def _extract_openai_output_text(response_body: Any) -> Any:
     output_items = response_body.get("output", [])
     for item in output_items:
         if item.get("type") != "message":
@@ -266,23 +299,27 @@ def _extract_openai_output_text(response_body: dict) -> str | None:
     return None
 
 
-def _extract_chat_completion_output_text(response_body: dict) -> str | None:
+def _extract_chat_completion_output_text(response_body: Any) -> Any:
     choices = response_body.get("choices", [])
     if not choices:
         return None
     message = choices[0].get("message", {})
-    content = message.get("content")
-    return content if isinstance(content, str) else None
+    return message.get("content")
 
 
 def _extract_provider_error(response: httpx.Response) -> str:
     try:
         body = response.json()
-        message = body.get("error", {}).get("message")
-        if message:
-            return str(message)
     except ValueError:
-        pass
+        body = None
+    error = body.get("error") if isinstance(body, dict) else None
+    message = error.get("message") if isinstance(error, dict) else error
+    if message and isinstance(message, str):
+        return message
+    if response.status_code in {401, 403}:
+        return "The AI provider did not accept your API key. Check it in Preferences."
+    if response.status_code == 429 or response.status_code >= 500:
+        return "The AI provider is busy or not available. Try again later."
     return "The AI provider rejected the repair suggestion request."
 
 
@@ -296,8 +333,13 @@ def _strip_json_fence(value: str) -> str:
     return stripped
 
 
+def _without_zero_characters(value: str) -> str:
+    """PostgreSQL refuses to save text with this invisible character."""
+    return value.replace("\x00", "")
+
+
 def _blank_to_none(value: str | None) -> str | None:
     if value is None:
         return None
-    stripped = value.strip()
+    stripped = _without_zero_characters(value).strip()
     return stripped or None

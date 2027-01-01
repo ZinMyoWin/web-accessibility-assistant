@@ -21,6 +21,9 @@ export default function PreferencesPage() {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const [draft, setDraft] = useState<AppPreferences | null>(null)
+  const [saving, setSaving] = useState(false)
+  // The server's answer to "Save" does not know these later changes.
+  const changesWhileSaving = useRef<Partial<AppPreferences>>({})
 
   // Initialize draft when preferences load or change
   useEffect(() => {
@@ -31,6 +34,7 @@ export default function PreferencesPage() {
 
   const updateDraft = useCallback((update: Partial<AppPreferences>) => {
     setDraft((prev) => prev ? { ...prev, ...update } : null)
+    Object.assign(changesWhileSaving.current, update)
     setDirty(true)
   }, [])
 
@@ -47,12 +51,18 @@ export default function PreferencesPage() {
 
   async function handleSave() {
     if (!draft) return
+    changesWhileSaving.current = {}
+    setSaving(true)
     try {
-      await updatePreferences(draft)
-      setDirty(false)
+      const saved = await updatePreferences(draft)
+      const laterChanges = changesWhileSaving.current
+      setDraft({ ...saved, ...laterChanges })
+      setDirty(Object.keys(laterChanges).length > 0)
       showToast("Preferences saved")
     } catch {
       showToast("Failed to save preferences")
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -109,7 +119,7 @@ export default function PreferencesPage() {
             />
           </div>
 
-          <SaveBar dirty={dirty} onSave={handleSave} onDiscard={handleDiscard} />
+          <SaveBar dirty={dirty} saving={saving} onSave={handleSave} onDiscard={handleDiscard} />
         </div>
       </div>
 

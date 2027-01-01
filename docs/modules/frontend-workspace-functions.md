@@ -6,7 +6,7 @@ This guide describes the principal functions and callbacks behind the dashboard,
 
 ### `DashboardPage()`
 
-The [dashboard page](<../../frontend/src/app/(dashboard)/dashboard/page.tsx>) takes no props. It calls `useDashboardScan()` and `usePreferences()`, stores the selected severity and scan mode, and passes data/actions to its child panels. An effect updates scan mode when `preferences.default_scan_mode` changes. It filters `result.issues` by the selected severity and uses `getTopRuleCounts(result)` for the overview. Counts fall back to `EMPTY_SUMMARY` before a result exists. The page displays hook errors and forwards current preferences and mode to `handleScan`; it does not call the scan endpoint itself.
+The [dashboard page](<../../frontend/src/app/(dashboard)/dashboard/page.tsx>) takes no props. It calls `usePreferences()` and `useDashboardScan(preferences)`, stores the selected severity and scan mode, and passes data/actions to its child panels. An effect updates scan mode when `preferences.default_scan_mode` changes. It filters `result.issues` by the selected severity and uses `getTopRuleCounts(result)` for the overview. Counts fall back to `EMPTY_SUMMARY` before a result exists. The page displays hook errors and forwards the mode to `handleScan`; it does not call the scan endpoint itself.
 
 ### Dashboard controls and helpers
 
@@ -40,7 +40,7 @@ Private `formatScanTimestamp` and `formatScanOption` format a summary for the dr
 
 ### `ScanHistoryPage()` and its callbacks
 
-[ScanHistoryPage](<../../frontend/src/app/(dashboard)/scan-history/page.tsx>) maintains search, server filters, sort, page, selection and compare state. A deferred search value reduces immediate updates; an effect resets the page to one when search/status/mode changes. `loadScans()` requests ten summaries using current offset, status, mode and trimmed search. It ignores late results using an effect cleanup flag, sets list and total on success, and clears list/selection plus sets an error on failure.
+[ScanHistoryPage](<../../frontend/src/app/(dashboard)/scan-history/page.tsx>) maintains search, server filters, server sort, page, selection and compare state. A deferred search value reduces immediate updates; an effect resets the page to one when search/status/mode/order changes. `loadScans()` requests ten summaries using current offset, status, mode, order and trimmed search. While one of them is unfinished, it asks again every five seconds without hiding the list. It ignores late results using an effect cleanup flag, sets list and total on success, and clears list/selection plus sets an error on failure.
 
 `filteredScans` copies and sorts the returned page by start time or total issues. The backend request does not include sort, so the sort applies to the current page only. `totalPages` is at least one. `handleCompareToggle(id)` adds/removes an ID with a maximum of two; `cancelCompare()` exits both compare states and clears selections; previous/next callbacks clamp the page number. `handleViewReport(id)` navigates to the report. `handleSelect(id)` sets selection and navigates to issues, although the current [ScanHistoryRow](../../frontend/src/components/scan-history/ScanHistoryRow.tsx) uses a direct issues link rather than calling its passed `onSelect` prop. Row checkboxes call `onCompareToggle`, and the report button calls `onViewReport`.
 
@@ -60,7 +60,7 @@ The [reports page](<../../frontend/src/app/(dashboard)/reports/page.tsx>) reads 
 
 ### `PagesTab({pagesData})`
 
-[PagesTab](../../frontend/src/components/reports/PagesTab.tsx) stores a selected URL initialized from the first row. A memoized lookup uses the matching row or falls back to the first; clicking a page updates the URL. It counts rows marked skipped versus other rows and displays an empty state for no rows. `PageIssues` shows one page's skipped/no-issues/detail state; `PageStatusBadge` and `SevCount` format that data. No API call occurs on page selection. `PagesPrintView`, in the same file, is hidden on the screen and visible on paper. It lists the problems of **all** pages, because nobody can click a page on paper. It stands outside the tabs, so Print and PDF contain it whichever tab is open.
+[PagesTab](../../frontend/src/components/reports/PagesTab.tsx) stores a selected URL initialized from the first row. A memoized lookup uses the matching row or falls back to the first; clicking a page updates the URL. It counts scanned, skipped and "could not be scanned" rows (the last ones show their reason) and displays an empty state for no rows. `PageIssues` shows one page's skipped/no-issues/detail state; `PageStatusBadge` and `SevCount` format that data. No API call occurs on page selection. `PagesPrintView`, in the same file, is hidden on the screen and visible on paper. It lists the problems of **all** pages, because nobody can click a page on paper. It stands outside the tabs, so Print and PDF contain it whichever tab is open.
 
 ### `AiSuggestionsTab({scanId, totalCriticalSerious})`
 

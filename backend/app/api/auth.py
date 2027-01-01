@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db_session
 from app.models.auth import EmailVerificationToken, User
 from app.repositories.auth_repository import (
+    EmailAlreadyUsedError,
     claim_unconfirmed_account,
     count_recent_links,
     create_email_verification_token,
@@ -73,6 +74,13 @@ _RESET_NOT_AVAILABLE = (
     "We cannot send emails right now, so you cannot get a reset link. "
     "Please try again later."
 )
+
+
+def _account_exists_error() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail='An account with this email already exists. Log in, or use "Forgot password?".',
+    )
 
 
 def _start_session(db: Session, user: User) -> AuthResponse:
@@ -141,17 +149,17 @@ def signup(
     if not email_service.can_send_email():
         raise HTTPException(status_code=503, detail=_EMAIL_NOT_AVAILABLE)
     if get_user_by_email(db, request.email):
-        raise HTTPException(
-            status_code=409,
-            detail='An account with this email already exists. Log in, or use "Forgot password?".',
-        )
+        raise _account_exists_error()
 
-    user = create_user(
-        db,
-        name=request.name,
-        email=request.email,
-        password_hash=hash_password(request.password),
-    )
+    try:
+        user = create_user(
+            db,
+            name=request.name,
+            email=request.email,
+            password_hash=hash_password(request.password),
+        )
+    except EmailAlreadyUsedError as exc:
+        raise _account_exists_error() from exc
     _send_confirmation_link(db, user)
     return MessageResponse(
         message="We sent you an email. Open the link in it to finish your account."

@@ -50,6 +50,13 @@ class ScanSummary(BaseModel):
     low: int
 
 
+class UnscannedPage(BaseModel):
+    """A page that the crawl found but could not check, and why."""
+
+    url: str
+    reason: str
+
+
 class ScanPageResponse(BaseModel):
     scan_id: str | None = None
     status: Literal["queued", "running", "complete", "error", "cancelled"] = "complete"
@@ -60,6 +67,7 @@ class ScanPageResponse(BaseModel):
     pages_skipped: int = 0
     scanned_page_urls: list[str] = Field(default_factory=list)
     skipped_page_urls: list[str] = Field(default_factory=list)
+    unscanned_pages: list[UnscannedPage] = Field(default_factory=list)
     queued_page_urls: list[str] = Field(default_factory=list)
     excluded_page_urls: list[str] = Field(default_factory=list)
     current_page_url: str | None = None

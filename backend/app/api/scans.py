@@ -17,6 +17,7 @@ from fastapi import (
 from sqlalchemy.orm import Session
 
 from app.db import get_db_session
+from app.repositories.scan_history_repository import ScanSort
 from app.repositories.scan_repository import (
     ACTIVE_SCAN_STATUSES,
     clear_saved_scans,
@@ -197,6 +198,7 @@ def get_scans(
     status: str | None = Query(default=None),
     mode: str | None = Query(default=None),
     q: str | None = Query(default=None),
+    sort: ScanSort = Query(default="newest"),
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db_session),
 ):
@@ -216,6 +218,7 @@ def get_scans(
         status=status,
         mode=mode,
         q=q,
+        sort=sort,
     )
 
 

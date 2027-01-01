@@ -113,6 +113,17 @@ export function mapSavedScanToReportData(scan: SavedScanDetail): ReportViewData 
       minor: 0,
       elements: [],
     })),
+    ...(scan.unscanned_pages ?? []).map(({ url, reason }) => ({
+      url,
+      reason,
+      status: "unscanned" as const,
+      issues: 0,
+      critical: 0,
+      serious: 0,
+      moderate: 0,
+      minor: 0,
+      elements: [],
+    })),
   ]
 
   const wcagPrinciples = buildWcagPrinciples(scan.issues)

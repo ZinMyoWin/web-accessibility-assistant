@@ -9,6 +9,14 @@ type ApiInputError = {
 /** A proxy in front of the API sends these when the API cannot answer. */
 const UNAVAILABLE_STATUSES = [502, 503, 504]
 
+/** A failed API request. The status lets the caller decide what to do next. */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+    this.name = "ApiError"
+  }
+}
+
 /** Turn a failed API response into a sentence that we can show to the user. */
 export async function getApiErrorMessage(response: Response, fallback = "Request failed."): Promise<string> {
   try {

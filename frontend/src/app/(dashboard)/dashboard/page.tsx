@@ -18,6 +18,7 @@ type SeverityFilter = "all" | IssueSeverity
 type ScanMode = "single" | "multi"
 
 export default function DashboardPage() {
+  const { preferences } = usePreferences()
   const {
     url,
     setUrl,
@@ -37,11 +38,10 @@ export default function DashboardPage() {
     dismissNotification,
     removeQueuedPage,
     prioritizeQueuedPage,
-  } = useDashboardScan()
+  } = useDashboardScan(preferences)
 
   const [filter, setFilter] = useState<SeverityFilter>("all")
   const [scanMode, setScanMode] = useState<ScanMode>("single")
-  const { preferences } = usePreferences()
 
   useEffect(() => {
     const preferredMode =
@@ -73,7 +73,7 @@ export default function DashboardPage() {
         isCancelling={isCancelling}
         onUrlChange={setUrl}
         onScanModeChange={setScanMode}
-        onScan={() => handleScan(scanMode, preferences)}
+        onScan={() => handleScan(scanMode)}
         onCancel={() => void cancelScan()}
       />
 

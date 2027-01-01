@@ -46,10 +46,10 @@ export function buildCSV(report: ReportViewData): string {
   lines.push("")
 
   lines.push("Pages Crawled")
-  lines.push("URL,Status,Total Issues,Critical,Serious,Moderate,Minor")
+  lines.push("URL,Status,Total Issues,Critical,Serious,Moderate,Minor,Reason")
   for (const page of pagesData) {
     lines.push(
-      `${escapeCSV(page.url)},${page.status},${page.issues},${page.critical},${page.serious},${page.moderate},${page.minor}`
+      `${escapeCSV(page.url)},${page.status},${page.issues},${page.critical},${page.serious},${page.moderate},${page.minor},${escapeCSV(page.reason ?? "")}`
     )
   }
   lines.push("")

@@ -66,7 +66,7 @@ The following files primarily declare fields and relationships rather than workf
 
 ## Alembic migrations and setup
 
-[Database migrations](../architecture/database-migrations.md) gives a linked revision-by-revision upgrade overview. All 18 revisions below are **summary**, not function-level documentation of every `upgrade`/`downgrade` statement or proof of applied database state. The f076 file is existing uncommitted work. Migration graph and selected f075 operations have test coverage described in [backend tests](../engineering/backend-tests-and-benchmarks.md), but the full chain has not been executed or validated against a deployed database in this documentation pass.
+[Database migrations](../architecture/database-migrations.md) gives a linked revision-by-revision upgrade overview. All 20 revisions below are **summary**, not function-level documentation of every `upgrade`/`downgrade` statement or proof of applied database state. The f076 file is existing uncommitted work. Migration graph and selected f075 operations have test coverage described in [backend tests](../engineering/backend-tests-and-benchmarks.md), but the full chain has not been executed or validated against a deployed database in this documentation pass.
 
 | Revision source | Revision source | Revision source |
 | --- | --- | --- |
@@ -76,6 +76,7 @@ The following files primarily declare fields and relationships rather than workf
 | [f068 suggestions](../../backend/alembic/versions/9848b576f068_create_repair_suggestions.py) | [f069 scan scoping](../../backend/alembic/versions/9848b576f069_scope_repair_suggestions_to_scan_run.py) | [f070 screenshots](../../backend/alembic/versions/9848b576f070_persist_issue_screenshots.py) |
 | [f071 reset tokens](../../backend/alembic/versions/9848b576f071_add_password_reset_tokens.py) | [f072 notifications](../../backend/alembic/versions/9848b576f072_add_notification_preferences.py) | [f073 cancellation](../../backend/alembic/versions/9848b576f073_add_scan_cancel_request.py) |
 | [f074 WCAG default](../../backend/alembic/versions/9848b576f074_default_wcag_standard_wcag21aa.py) | [f075 indexes](../../backend/alembic/versions/9848b576f075_add_scan_performance_indexes.py) | [f076 MCP links](../../backend/alembic/versions/9848b576f076_add_mcp_account_links.py) |
+| [f077 confirmed emails](../../backend/alembic/versions/9848b576f077_add_email_verification.py) | [f078 pages not scanned](../../backend/alembic/versions/9848b576f078_add_unscanned_pages.py) | |
 
 | Other backend-owned file | Status and boundary |
 | --- | --- |

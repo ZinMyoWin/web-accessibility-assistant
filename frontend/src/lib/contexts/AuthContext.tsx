@@ -3,6 +3,8 @@
 import {
   createContext,
   useContext,
+  useEffect,
+  useRef,
   type ReactNode,
 } from "react"
 import {
@@ -11,6 +13,7 @@ import {
   signOut as authSignOut,
   useSession,
 } from "next-auth/react"
+import { onSessionEnded } from "@/lib/api"
 import { logout, type AuthUser } from "@/lib/auth"
 import { authErrorMessage } from "@/lib/auth-errors"
 
@@ -58,6 +61,25 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
       }
     : null
 
+  const tokenRef = useRef(token)
+  tokenRef.current = token
+  const isSigningOut = useRef(false)
+
+  useEffect(
+    () =>
+      onSessionEnded((endedToken) => {
+        // A late answer to an earlier login must not end the present one.
+        if (endedToken !== tokenRef.current || isSigningOut.current) return
+        isSigningOut.current = true
+        const page = encodeURIComponent(window.location.pathname + window.location.search)
+        authSignOut({ callbackUrl: `/login?error=session_ended&callbackUrl=${page}` }).catch(() => {
+          // The website could not be reached. The next refused request tries again.
+          isSigningOut.current = false
+        })
+      }),
+    []
+  )
+
   async function signIn(email: string, password: string, remember = false) {
     const response = await authSignIn("credentials", {
       email,
@@ -92,12 +114,19 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
   }
 
   async function signOut() {
-    if (token) {
-      // The backend ends the session on its side. If it is down, the user must
-      // still be logged out on this computer.
-      await logout(token).catch(() => undefined)
+    // A running scan keeps asking the API. Its refused request must not show
+    // "Your login has ended" to a user who logs out.
+    isSigningOut.current = true
+    try {
+      if (token) {
+        // The backend ends the session on its side. If it is down, the user must
+        // still be logged out on this computer.
+        await logout(token).catch(() => undefined)
+      }
+      await authSignOut({ redirect: false })
+    } finally {
+      isSigningOut.current = false
     }
-    await authSignOut({ redirect: false })
   }
 
   return (

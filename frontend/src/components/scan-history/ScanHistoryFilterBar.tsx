@@ -8,6 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import type { SavedScanSort } from "@/lib/saved-scans"
 import { cn } from "@/lib/utils"
 
 type StatusFilter =
@@ -18,7 +19,6 @@ type StatusFilter =
   | "error"
   | "cancelled"
 type ModeFilter = "all" | "single" | "multi"
-type SortBy = "newest" | "oldest" | "most" | "fewest"
 
 const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
   { value: "all", label: "All" },
@@ -42,8 +42,8 @@ interface ScanHistoryFilterBarProps {
   onStatusChange: (status: StatusFilter) => void
   modeFilter: ModeFilter
   onModeChange: (mode: ModeFilter) => void
-  sortBy: SortBy
-  onSortChange: (sort: SortBy) => void
+  sortBy: SavedScanSort
+  onSortChange: (sort: SavedScanSort) => void
 }
 
 export function ScanHistoryFilterBar({
@@ -121,7 +121,7 @@ export function ScanHistoryFilterBar({
       {/* Sort select */}
       <Select
         value={sortBy}
-        onValueChange={(v) => onSortChange(v as SortBy)}
+        onValueChange={(v) => onSortChange(v as SavedScanSort)}
       >
         <SelectTrigger
           aria-label="Sort saved scans"

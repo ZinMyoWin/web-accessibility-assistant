@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session, selectinload
@@ -19,6 +20,18 @@ from app.utils.scan_urls import (
 )
 
 
+ScanSort = Literal["newest", "oldest", "most", "fewest"]
+
+# The database sorts all scans before it cuts out one page. Scans that are equal
+# need a fixed order too, or one scan could be on two pages and another on none.
+_SCAN_SORT_COLUMNS = {
+    "newest": (ScanRun.started_at.desc(), ScanRun.id),
+    "oldest": (ScanRun.started_at.asc(), ScanRun.id),
+    "most": (ScanRun.total_issues.desc(), ScanRun.started_at.desc(), ScanRun.id),
+    "fewest": (ScanRun.total_issues.asc(), ScanRun.started_at.desc(), ScanRun.id),
+}
+
+
 def list_saved_scans(
     session: Session,
     *,
@@ -28,6 +41,7 @@ def list_saved_scans(
     status: str | None = None,
     mode: str | None = None,
     q: str | None = None,
+    sort: ScanSort = "newest",
 ) -> SavedScanListResponse:
     base_query = select(ScanRun).where(ScanRun.user_id == user_id)
 
@@ -47,7 +61,7 @@ def list_saved_scans(
     total = session.scalar(select(func.count()).select_from(base_query.subquery())) or 0
 
     rows = session.scalars(
-        base_query.order_by(ScanRun.started_at.desc()).offset(offset).limit(limit)
+        base_query.order_by(*_SCAN_SORT_COLUMNS[sort]).offset(offset).limit(limit)
     ).all()
 
     # Queued/running rows (and legacy complete rows) can have an empty
@@ -127,6 +141,7 @@ def to_saved_scan_list_item(
         scanned_page_urls=scan_run.scanned_page_urls
         or _fallback_scanned_page_urls(scan_run, issue_page_urls),
         skipped_page_urls=scan_run.skipped_page_urls or [],
+        unscanned_pages=scan_run.unscanned_pages or [],
         queued_page_urls=scan_run.queued_page_urls or [],
         excluded_page_urls=scan_run.excluded_page_urls or [],
         current_page_url=scan_run.current_page_url,

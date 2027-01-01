@@ -16,6 +16,11 @@ export type SavedScanSummary = {
   low: number
 }
 
+export type UnscannedPage = {
+  url: string
+  reason: string
+}
+
 export type SavedScanListItem = {
   id: string
   url: string
@@ -29,6 +34,8 @@ export type SavedScanListItem = {
   pages_skipped: number
   scanned_page_urls: string[]
   skipped_page_urls: string[]
+  /** Missing when the website is newer than the API. */
+  unscanned_pages?: UnscannedPage[]
   queued_page_urls: string[]
   excluded_page_urls: string[]
   current_page_url: string | null
@@ -73,12 +80,15 @@ export type SavedScanDetail = SavedScanListItem & {
   issues: SavedScanIssue[]
 }
 
+export type SavedScanSort = "newest" | "oldest" | "most" | "fewest"
+
 export type SavedScanQuery = {
   limit?: number
   offset?: number
   status?: SavedScanStatus
   mode?: SavedScanMode
   q?: string
+  sort?: SavedScanSort
 }
 
 export type IssueListItem = {
@@ -150,7 +160,9 @@ export type ReportPageIssue = {
 
 export type ReportPageRow = {
   url: string
-  status: "pass" | "issues" | "skipped" | "unknown"
+  status: "pass" | "issues" | "skipped" | "unscanned" | "unknown"
+  /** Only for "unscanned": why there is no result. */
+  reason?: string
   issues: number
   critical: number
   serious: number
