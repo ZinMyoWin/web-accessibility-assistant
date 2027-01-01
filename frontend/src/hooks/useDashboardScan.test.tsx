@@ -5,6 +5,7 @@ import { useDashboardScan } from "@/hooks/useDashboardScan"
 import {
   cancelSavedScan,
   fetchSavedScan,
+  fetchSavedScans,
   type SavedScanDetail,
   type SavedScanIssue,
 } from "@/lib/saved-scans"
@@ -23,6 +24,7 @@ vi.mock("@/lib/saved-scans", async (importOriginal) => {
   return {
     ...actual,
     fetchSavedScan: vi.fn(),
+    fetchSavedScans: vi.fn(),
     removeScanQueuePage: vi.fn(),
     prioritizeScanQueuePage: vi.fn(),
     cancelSavedScan: vi.fn(),
@@ -83,6 +85,16 @@ const extraIssue: SavedScanIssue = {
   page_url: "https://example.com",
 }
 
+/** The scans that the API knows when the dashboard opens. */
+function unfinishedScans(...scans: SavedScanDetail[]) {
+  vi.mocked(fetchSavedScans).mockImplementation(async (_token, query) => {
+    const items = scans.filter((scan) => scan.status === query?.status)
+    return { items, total: items.length, limit: 1, offset: 0 }
+  })
+}
+
+beforeEach(() => unfinishedScans())
+
 /** Lightweight poll payload: same metadata, no issues. */
 function withoutIssues(scan: SavedScanDetail): SavedScanDetail {
   return { ...scan, issues: [] }
@@ -123,14 +135,14 @@ function requestKinds() {
 }
 
 async function startScan() {
-  const { result } = renderHook(() => useDashboardScan())
+  const { result } = renderHook(() => useDashboardScan(preferences))
   act(() => {
     result.current.setUrl("https://example.com")
   })
 
   let scanPromise: Promise<void> = Promise.resolve()
   act(() => {
-    scanPromise = result.current.handleScan("multi", preferences)
+    scanPromise = result.current.handleScan("multi")
   })
 
   return { result, scanPromise: () => scanPromise }
@@ -335,6 +347,101 @@ describe("useDashboardScan polling", () => {
   })
 })
 
+describe("useDashboardScan after coming back to the dashboard", () => {
+  const running = makeSavedScanDetail({
+    status: "running",
+    completed_at: null,
+    requested_url: "https://example.com",
+    current_page_url: "https://example.com/contact",
+  })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal("fetch", vi.fn())
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.clearAllMocks()
+  })
+
+  it("follows a scan that is still running until it ends", async () => {
+    unfinishedScans(running)
+    const state: { phase: "running" | "complete" } = { phase: "running" }
+    mockPolling(state)
+    const { result } = renderHook(() => useDashboardScan(preferences))
+
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+    expect(result.current.isScanning).toBe(true)
+    expect(result.current.canCancel).toBe(true)
+    expect(result.current.url).toBe("https://example.com")
+    expect(result.current.progressText).toContain("Scan running")
+    expect(result.current.result?.issues).toHaveLength(2)
+
+    state.phase = "complete"
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+    expect(result.current.isScanning).toBe(false)
+    expect(result.current.progressState).toBe("done")
+    expect(result.current.notifications.map((item) => item.kind)).toEqual(["scan-complete"])
+    // It was started before. Coming back must not start it again.
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("follows a waiting scan, and the newest one when there are two", async () => {
+    unfinishedScans(
+      { ...running, id: "older", started_at: "2026-01-01T00:00:00.000Z" },
+      { ...running, id: "newer", status: "queued", started_at: "2026-01-02T00:00:00.000Z" }
+    )
+    mockPolling({ phase: "running" })
+    renderHook(() => useDashboardScan(preferences))
+
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+
+    expect(vi.mocked(fetchSavedScan).mock.calls[0][0]).toBe("newer")
+  })
+
+  it("does not replace a scan that the user starts before the answer arrives", async () => {
+    let answer = () => {}
+    vi.mocked(fetchSavedScans).mockImplementation(
+      () => new Promise((resolve) => {
+        answer = () => resolve({ items: [{ ...running, id: "other" }], total: 1, limit: 1, offset: 0 })
+      })
+    )
+    mockPolling({ phase: "running" })
+    vi.mocked(fetch).mockResolvedValue(Response.json(queuedScanResponse))
+    await startScan()
+
+    await act(async () => answer())
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+
+    expect(vi.mocked(fetchSavedScan).mock.calls.map((call) => call[0])).not.toContain("other")
+  })
+
+  it("stays ready for a new scan when there is nothing to follow or the question fails", async () => {
+    vi.mocked(fetchSavedScans).mockRejectedValue(new Error("Failed to fetch"))
+    const { result } = renderHook(() => useDashboardScan(preferences))
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+
+    expect(result.current.isScanning).toBe(false)
+    expect(result.current.error).toBe("")
+    expect(result.current.progressState).toBe("idle")
+  })
+
+  it("stops following when the page closes", async () => {
+    unfinishedScans(running)
+    mockPolling({ phase: "running" })
+    const { unmount } = renderHook(() => useDashboardScan(preferences))
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+    unmount()
+    const requests = vi.mocked(fetchSavedScan).mock.calls.length
+
+    await vi.advanceTimersByTimeAsync(10_000)
+
+    expect(fetchSavedScan).toHaveBeenCalledTimes(requests)
+  })
+})
+
 describe("useDashboardScan cancel", () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -467,9 +574,9 @@ describe("useDashboardScan address and request errors", () => {
   async function scanAddress(address: string, response: Response) {
     const fetchMock = vi.fn().mockResolvedValue(response)
     vi.stubGlobal("fetch", fetchMock)
-    const { result } = renderHook(() => useDashboardScan())
+    const { result } = renderHook(() => useDashboardScan(preferences))
     act(() => result.current.setUrl(address))
-    await act(async () => result.current.handleScan("single", preferences))
+    await act(async () => result.current.handleScan("single"))
     return { result, fetchMock }
   }
 

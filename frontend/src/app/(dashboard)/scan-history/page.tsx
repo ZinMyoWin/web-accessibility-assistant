@@ -28,6 +28,11 @@ type StatusFilter =
 type ModeFilter = "all" | "single" | "multi"
 
 const PAGE_SIZE = 10
+const RUNNING_SCAN_REFRESH_MS = 5000
+
+function isUnfinished(scan: SavedScanListItem) {
+  return scan.status === "queued" || scan.status === "running"
+}
 
 export default function ScanHistoryPage() {
   const router = useRouter()
@@ -54,16 +59,24 @@ export default function ScanHistoryPage() {
 
   useEffect(() => {
     let cancelled = false
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined
 
-    async function loadScans() {
+    function refreshLater() {
+      refreshTimer = setTimeout(() => void loadScans({ isRefresh: true }), RUNNING_SCAN_REFRESH_MS)
+    }
+
+    /** A refresh happens behind the scenes: the list stays on the screen. */
+    async function loadScans({ isRefresh = false } = {}) {
       if (!token) {
         setLoading(false)
         return
       }
       const authToken = token
 
-      setLoading(true)
-      setError("")
+      if (!isRefresh) {
+        setLoading(true)
+        setError("")
+      }
 
       try {
         const response = await fetchSavedScans(authToken, {
@@ -90,8 +103,13 @@ export default function ScanHistoryPage() {
           }
           return response.items[0]?.id ?? null
         })
+        if (response.items.some(isUnfinished)) refreshLater()
       } catch (loadError) {
         if (cancelled) {
+          return
+        }
+        if (isRefresh) {
+          refreshLater()
           return
         }
 
@@ -114,6 +132,7 @@ export default function ScanHistoryPage() {
 
     return () => {
       cancelled = true
+      clearTimeout(refreshTimer)
     }
   }, [currentPage, deferredSearchQuery, modeFilter, sortBy, statusFilter, token])
 

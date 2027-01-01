@@ -23,6 +23,11 @@ async function openPage() {
   await act(async () => vi.advanceTimersByTimeAsync(0))
 }
 
+/** The filter buttons have the same words, so look only in the list. */
+function statusOnScreen(label: string) {
+  return screen.queryAllByText(label).some((element) => !element.closest("button[aria-pressed]"))
+}
+
 function addressesOnScreen() {
   return screen.getAllByText(/example\.com\/\w+/).map((element) => element.textContent)
 }
@@ -62,5 +67,38 @@ describe("Scan history order", () => {
 
     const addresses = addressesOnScreen().join(" ")
     expect(addresses.indexOf("older")).toBeLessThan(addresses.indexOf("newer"))
+  })
+})
+
+describe("Scan history while a scan is running", () => {
+  const running = makeSavedScanDetail({ status: "running", completed_at: null })
+
+  it("shows the end of a scan without a reload, and then stops asking", async () => {
+    answerWith([running])
+    await openPage()
+    expect(statusOnScreen("Running")).toBe(true)
+
+    answerWith([{ ...running, status: "complete" }])
+    await act(async () => vi.advanceTimersByTimeAsync(5000))
+    expect(statusOnScreen("Running")).toBe(false)
+    expect(statusOnScreen("Complete")).toBe(true)
+
+    const requests = vi.mocked(fetchSavedScans).mock.calls.length
+    await act(async () => vi.advanceTimersByTimeAsync(30_000))
+    expect(fetchSavedScans).toHaveBeenCalledTimes(requests)
+  })
+
+  it("keeps the list on the screen while it asks, also when one question fails", async () => {
+    answerWith([running])
+    await openPage()
+
+    vi.mocked(fetchSavedScans).mockRejectedValueOnce(new Error("Failed to fetch"))
+    await act(async () => vi.advanceTimersByTimeAsync(5000))
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.queryByText("Loading saved scans...")).not.toBeInTheDocument()
+
+    answerWith([{ ...running, status: "complete" }])
+    await act(async () => vi.advanceTimersByTimeAsync(5000))
+    expect(statusOnScreen("Complete")).toBe(true)
   })
 })
