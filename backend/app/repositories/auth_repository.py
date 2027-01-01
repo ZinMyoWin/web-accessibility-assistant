@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import uuid
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.auth import EmailVerificationToken, PasswordResetToken, User, UserSession
@@ -16,6 +17,10 @@ from app.services.auth_service import (
     hash_session_token,
     unusable_password_hash,
 )
+
+
+class EmailAlreadyUsedError(Exception):
+    """Another request saved an account with this address first."""
 
 
 def get_user_by_email(session: Session, email: str) -> User | None:
@@ -37,7 +42,13 @@ def create_user(
         email_verified_at=email_verified_at,
     )
     session.add(user)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        # Two requests at the same moment can both see that the address is
+        # free. The database accepts only the first one.
+        session.rollback()
+        raise EmailAlreadyUsedError from exc
     session.refresh(user)
     return user
 
@@ -58,13 +69,18 @@ def get_or_create_oauth_user(
     """
     existing = get_user_by_email(session, email)
     if existing is None:
-        return create_user(
-            session,
-            name=name,
-            email=email,
-            password_hash=unusable_password_hash(),
-            email_verified_at=datetime.now(UTC),
-        )
+        try:
+            return create_user(
+                session,
+                name=name,
+                email=email,
+                password_hash=unusable_password_hash(),
+                email_verified_at=datetime.now(UTC),
+            )
+        except EmailAlreadyUsedError:
+            existing = get_user_by_email(session, email)
+            if existing is None:
+                raise
     if existing.email_verified_at is None:
         existing.name = name
         claim_unconfirmed_account(

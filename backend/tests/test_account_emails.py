@@ -16,6 +16,7 @@ from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api import auth as auth_api
 from app.db import get_db_session
 from app.main import app
 from app.models.auth import EmailVerificationToken, PasswordResetToken, User, UserSession
@@ -415,6 +416,41 @@ def test_new_google_account_is_confirmed_without_an_email(client, brevo, db):
     # The second sign-in must not end the first one.
     assert _me(client, first.json()["token"]) == 200
     assert brevo.requests == []
+
+
+# --- Two requests at the same moment ---------------------------------------------
+
+
+def _hide_the_account_once(monkeypatch, module) -> None:
+    """Act like a second request that looked before the first one had saved."""
+    real = auth_repository.get_user_by_email
+    answers = iter([None])
+    monkeypatch.setattr(
+        module, "get_user_by_email", lambda db, email: next(answers, real(db, email))
+    )
+
+
+def test_a_double_sign_up_says_that_the_account_exists(client, brevo, db, monkeypatch):
+    _sign_up(client)
+    _hide_the_account_once(monkeypatch, auth_api)
+
+    response = _sign_up(client)
+
+    assert response.status_code == 409
+    assert "already exists" in response.json()["detail"]
+    assert len(brevo.inbox) == 1
+    # The database session must still work after the refused save.
+    assert len(db.scalars(select(User)).all()) == 1
+
+
+def test_a_double_google_sign_in_uses_the_same_account(client, brevo, db, monkeypatch):
+    first = _google(client)
+    _hide_the_account_once(monkeypatch, auth_repository)
+
+    second = _google(client)
+
+    assert second.status_code == 200
+    assert second.json()["user"]["id"] == first.json()["user"]["id"]
 
 
 # --- Ways of sending -------------------------------------------------------------
