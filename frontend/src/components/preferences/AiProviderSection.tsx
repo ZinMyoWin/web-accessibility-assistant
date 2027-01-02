@@ -36,6 +36,9 @@ export function AiProviderSection({ draft, updateDraft }: AiProviderSectionProps
   // The server uses active_suggestion_provider, so that is the one to show.
   const savedProvider = draft.active_suggestion_provider || draft.ai_provider
   const activeProvider = providers.find((provider) => provider === savedProvider)
+  // "Clear" removes the saved key only when the user saves, but show it at once.
+  const keepsSavedKey = Boolean(draft.has_api_key) && !draft.clear_api_key
+  const hasKey = keepsSavedKey || Boolean(draft.api_key)
 
   return (
     <SectionCard
@@ -70,7 +73,7 @@ export function AiProviderSection({ draft, updateDraft }: AiProviderSectionProps
           >
             <span className={cn("size-[7px] rounded-full", activeProvider === p ? "bg-primary" : "bg-input")} />
             {providerLabels[p]}
-            {activeProvider === p && draft.has_api_key && (
+            {activeProvider === p && keepsSavedKey && (
               <span className="rounded-full bg-secondary px-1.5 py-px text-sm font-medium text-accent-foreground">
                 Connected
               </span>
@@ -97,7 +100,7 @@ export function AiProviderSection({ draft, updateDraft }: AiProviderSectionProps
                   id="preference-api-key"
                   type="password"
                   value={draft.api_key ?? ""}
-                  placeholder={draft.has_api_key ? "API key stored. Enter a new key to replace." : "Enter API key"}
+                  placeholder={keepsSavedKey ? "API key stored. Enter a new key to replace." : "Enter API key"}
                   className="h-11 pr-20 text-sm"
                   onChange={(e) =>
                     updateDraft({ api_key: e.target.value, clear_api_key: false })
@@ -116,12 +119,12 @@ export function AiProviderSection({ draft, updateDraft }: AiProviderSectionProps
               </div>
               <div className={cn(
                 "flex items-center gap-2 rounded-[10px] px-3 py-2.5 text-xs",
-                draft.has_api_key || draft.api_key
+                hasKey
                   ? "bg-secondary text-accent-foreground"
                   : "bg-muted text-muted-foreground"
               )}>
-                <span className={cn("size-[7px] rounded-full", draft.has_api_key || draft.api_key ? "bg-primary" : "bg-muted-foreground")} />
-                {draft.has_api_key || draft.api_key ? "Configured" : "Not configured"}
+                <span className={cn("size-[7px] rounded-full", hasKey ? "bg-primary" : "bg-muted-foreground")} />
+                {hasKey ? "Configured" : "Not configured"}
               </div>
             </FieldRow>
 
