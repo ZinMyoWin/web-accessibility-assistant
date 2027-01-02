@@ -6,7 +6,7 @@ This guide describes the principal functions and callbacks behind the dashboard,
 
 ### `DashboardPage()`
 
-The [dashboard page](<../../frontend/src/app/(dashboard)/dashboard/page.tsx>) takes no props. It calls `useDashboardScan()` and `usePreferences()`, stores the selected severity and scan mode, and passes data/actions to its child panels. An effect updates scan mode when `preferences.default_scan_mode` changes. It filters `result.issues` by the selected severity and uses `getTopRuleCounts(result)` for the overview. Counts fall back to `EMPTY_SUMMARY` before a result exists. The page displays hook errors and forwards current preferences and mode to `handleScan`; it does not call the scan endpoint itself.
+The [dashboard page](<../../frontend/src/app/(dashboard)/dashboard/page.tsx>) takes no props. It calls `usePreferences()` and `useDashboardScan(preferences)`, stores the selected severity and scan mode, and passes data/actions to its child panels. An effect updates scan mode when `preferences.default_scan_mode` changes. It filters `result.issues` by the selected severity and uses `getTopRuleCounts(result)` for the overview. Counts fall back to `EMPTY_SUMMARY` before a result exists. The page displays hook errors and forwards the mode to `handleScan`; it does not call the scan endpoint itself.
 
 ### Dashboard controls and helpers
 
@@ -40,7 +40,7 @@ Private `formatScanTimestamp` and `formatScanOption` format a summary for the dr
 
 ### `ScanHistoryPage()` and its callbacks
 
-[ScanHistoryPage](<../../frontend/src/app/(dashboard)/scan-history/page.tsx>) maintains search, server filters, sort, page, selection and compare state. A deferred search value reduces immediate updates; an effect resets the page to one when search/status/mode changes. `loadScans()` requests ten summaries using current offset, status, mode and trimmed search. It ignores late results using an effect cleanup flag, sets list and total on success, and clears list/selection plus sets an error on failure.
+[ScanHistoryPage](<../../frontend/src/app/(dashboard)/scan-history/page.tsx>) maintains search, server filters, server sort, page, selection and compare state. A deferred search value reduces immediate updates; an effect resets the page to one when search/status/mode/order changes. `loadScans()` requests ten summaries using current offset, status, mode, order and trimmed search. While one of them is unfinished, it asks again every five seconds without hiding the list. It ignores late results using an effect cleanup flag, sets list and total on success, and clears list/selection plus sets an error on failure.
 
 `filteredScans` copies and sorts the returned page by start time or total issues. The backend request does not include sort, so the sort applies to the current page only. `totalPages` is at least one. `handleCompareToggle(id)` adds/removes an ID with a maximum of two; `cancelCompare()` exits both compare states and clears selections; previous/next callbacks clamp the page number. `handleViewReport(id)` navigates to the report. `handleSelect(id)` sets selection and navigates to issues, although the current [ScanHistoryRow](../../frontend/src/components/scan-history/ScanHistoryRow.tsx) uses a direct issues link rather than calling its passed `onSelect` prop. Row checkboxes call `onCompareToggle`, and the report button calls `onViewReport`.
 
@@ -48,7 +48,7 @@ Private `formatScanTimestamp` and `formatScanOption` format a summary for the dr
 
 ### `ScanHistoryCompareView({compareIds, onBack})`
 
-This [component](../../frontend/src/components/scan-history/ScanHistoryCompareView.tsx) checks for exactly two IDs and a token, fetches both full details concurrently with `Promise.all`, sorts them by `started_at`, and displays loading or error with a back action. It calculates score, issue-total and high-severity differences, then classifies findings as new, resolved or persistent by comparing maps.
+This [component](../../frontend/src/components/scan-history/ScanHistoryCompareView.tsx) checks for exactly two IDs and a token, fetches both full details concurrently with `Promise.all`, sorts them by `started_at`, and displays loading or error with a back action. `compareScans` in [scan-comparison.ts](../../frontend/src/lib/scan-comparison.ts) then compares **only the pages that both scans checked**. This matters because a repeated crawl can skip pages: a problem on a page that nobody looked at is not "resolved". Total, high severity, new, resolved and persistent all use these shared pages. The other pages are listed under "Not checked this time" or "Checked only in the newer scan", and the score is shown as "Not comparable" when the pages differ.
 
 Private `getIssueKey(issue)` combines rule ID, the first available trimmed DOM path/source hint/element, and trimmed text preview. The map overwrites duplicate keys, and the key omits page URL: identical findings on different pages can collapse or be treated as persistent when their page changed. Comparison fetches lack the stale-result guard used in the page's list load. `DiffCard` renders unavailable for a missing score and colors non-zero differences according to the metric; `IssueCard` is a compact view of the issue. The component makes no mutation request.
 
@@ -56,11 +56,11 @@ Private `getIssueKey(issue)` combines rule ID, the first available trimmed DOM p
 
 ### `ReportsPageContent()`
 
-The [reports page](<../../frontend/src/app/(dashboard)/reports/page.tsx>) reads optional `scanId` and auth token. Its `loadReport()` uses the requested ID, or fetches one latest summary if absent, then fetches the full scan and applies `mapSavedScanToReportData`. No scan produces a visible empty message; errors clear report and active ID and show an alert. An effect cleanup flag prevents a stale load from updating state, though the network request continues. `showToast(message)` sets a 2.8-second message and replaces any previous timer. The component supplies report metadata and breakdowns to summary components, page rows to `PagesTab`, and active ID to the AI tab.
+The [reports page](<../../frontend/src/app/(dashboard)/reports/page.tsx>) reads optional `scanId` and auth token. Its `loadReport()` uses the requested ID, or fetches one latest summary if absent, then fetches the full scan and applies `mapSavedScanToReportData`. No scan produces a visible empty message; errors clear report and active ID and show an alert. An effect cleanup flag prevents a stale load from updating state, though the network request continues. `showToast(message)` sets a 2.8-second message and replaces any previous timer. The component supplies report metadata and breakdowns to summary components, page rows to `PagesTab` and `PagesPrintView`, and active ID to the AI tab.
 
 ### `PagesTab({pagesData})`
 
-[PagesTab](../../frontend/src/components/reports/PagesTab.tsx) stores a selected URL initialized from the first row. A memoized lookup uses the matching row or falls back to the first; clicking a page updates the URL. It counts rows marked skipped versus other rows and displays an empty state for no rows. `SelectedPageIssues` shows the selected page's skipped/no-issues/detail state; `PageStatusBadge` and `SevCount` format that data. No API call occurs on page selection.
+[PagesTab](../../frontend/src/components/reports/PagesTab.tsx) stores a selected URL initialized from the first row. A memoized lookup uses the matching row or falls back to the first; clicking a page updates the URL. It counts scanned, skipped and "could not be scanned" rows (the last ones show their reason) and displays an empty state for no rows. `PageIssues` shows one page's skipped/no-issues/detail state; `PageStatusBadge` and `SevCount` format that data. No API call occurs on page selection. `PagesPrintView`, in the same file, is hidden on the screen and visible on paper. It lists the problems of **all** pages, because nobody can click a page on paper. It stands outside the tabs, so Print and PDF contain it whichever tab is open.
 
 ### `AiSuggestionsTab({scanId, totalCriticalSerious})`
 
@@ -72,7 +72,7 @@ The [AI tab](../../frontend/src/components/reports/AiSuggestionsTab.tsx) obtains
 
 [ExportBar](../../frontend/src/components/reports/ExportBar.tsx) invokes functions from [export-utils.ts](../../frontend/src/components/reports/export-utils.ts):
 
-- `escapeCSV(value)` quotes values containing comma, quote or newline and doubles embedded quotes. `buildCSV(report)` assembles report metadata, breakdowns, page findings, categories and the report's AI suggestion array. This is CSV syntax escaping; it does not neutralize spreadsheet formula prefixes in untrusted cell values.
+- `escapeCSV(value)` quotes values containing comma, quote or newline and doubles embedded quotes. It puts `'` before text that starts like a formula, so a spreadsheet program shows it as text. `buildCSV(report)` assembles report metadata, breakdowns, page findings, categories and the report's AI suggestion array. The text starts with an invisible mark (`\uFEFF`). It tells Excel that the file uses UTF-8, the usual way to save letters of all languages. Without it, Excel can show `é` as `Ã©`.
 - `downloadCSV(report)` builds a CSV Blob, creates and clicks a temporary download link, then removes it and revokes the object URL. ExportBar shows a success toast after calling it; it does not await confirmation that the browser saved a file.
 - `printReport()` calls `window.print()`. `exportPDF(report)` temporarily changes the document title, calls the same print dialog, and restores the title after one second. Saving a PDF depends on the user's browser print destination.
 

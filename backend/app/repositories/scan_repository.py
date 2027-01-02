@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
-from sqlalchemy import Select, or_, select, update
+from sqlalchemy import Select, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_scan_worker_stale_after_seconds
@@ -84,6 +84,7 @@ def save_completed_scan(
         pages_skipped=result.pages_skipped,
         scanned_page_urls=result.scanned_page_urls,
         skipped_page_urls=result.skipped_page_urls,
+        unscanned_pages=[page.model_dump() for page in result.unscanned_pages],
         queued_page_urls=[],
         excluded_page_urls=[],
         current_page_url=None,
@@ -301,6 +302,7 @@ def complete_running_scan(
     scan_run.pages_skipped = result.pages_skipped
     scan_run.scanned_page_urls = result.scanned_page_urls
     scan_run.skipped_page_urls = result.skipped_page_urls
+    scan_run.unscanned_pages = [page.model_dump() for page in result.unscanned_pages]
     scan_run.queued_page_urls = []
     scan_run.current_page_url = None
     scan_run.completed_at = completed_at
@@ -354,6 +356,18 @@ def fail_running_scan(
     return scan_run
 
 
+def get_unfinished_background_scan_ids(session: Session) -> list[UUID]:
+    """Scans that run inside the API. A separate worker counts its attempts from 1."""
+    return list(
+        session.scalars(
+            select(ScanRun.id).where(
+                ScanRun.status == "running",
+                func.coalesce(ScanRun.worker_attempts, 0) == 0,
+            )
+        )
+    )
+
+
 def retry_or_fail_running_scan(
     session: Session,
     scan_id: UUID,
@@ -361,7 +375,13 @@ def retry_or_fail_running_scan(
     error_message: str,
     failed_at: datetime,
     worker_attempt: int | None = None,
+    attempt_limit: int | None = None,
 ) -> ScanRun | None:
+    """Queue a failed scan again, or end it when no attempts are left.
+
+    ``attempt_limit`` lowers the scan's own limit for errors where many
+    attempts do not help. ``1`` ends the scan now.
+    """
     scan_run = get_running_scan_for_update(session, scan_id, worker_attempt)
     if scan_run is None:
         return None
@@ -374,6 +394,8 @@ def retry_or_fail_running_scan(
 
     attempts = scan_run.worker_attempts or 0
     max_attempts = scan_run.max_worker_attempts or 3
+    if attempt_limit is not None:
+        max_attempts = min(max_attempts, attempt_limit)
     scan_run.last_error = error_message
     scan_run.current_page_url = None
     scan_run.worker_id = None

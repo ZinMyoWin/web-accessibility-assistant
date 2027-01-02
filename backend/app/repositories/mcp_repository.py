@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models.mcp import McpRateLimit
 from app.models.scan import ScanIssueRecord, ScanRun
+from app.repositories.scan_history_repository import url_contains
 
 
 def dialect_insert(db: Session, model):
@@ -88,7 +89,7 @@ def list_mcp_scans(
     if status:
         filters.append(ScanRun.status == status)
     if q:
-        filters.append(or_(ScanRun.requested_url.ilike(f"%{q}%"), ScanRun.final_url.ilike(f"%{q}%")))
+        filters.append(url_contains(q))
     total = db.scalar(select(func.count()).select_from(ScanRun).where(*filters)) or 0
     rows = db.execute(
         select(*_SCAN_COLUMNS).where(*filters)

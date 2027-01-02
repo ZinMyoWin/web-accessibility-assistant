@@ -42,7 +42,7 @@ The inventory was checked against `backend/app`, `backend/tests`, `backend/alemb
 | --- | --- | --- |
 | [repositories/scan_repository.py](../../backend/app/repositories/scan_repository.py) | **Function reference:** [scan repository](../modules/backend-scan-repository-functions.md) groups functions by lifecycle, ownership, writes and commit behavior. | Actual PostgreSQL locking, attempt ownership, cancellation races and every failure path are not proven. |
 | [repositories/auth_repository.py](../../backend/app/repositories/auth_repository.py) | **Function reference:** [authentication](../modules/backend-auth-functions.md) covers named queries and writes, including commit boundaries. | Concurrent token/reset behavior and all database failure paths remain unverified. |
-| [repositories/preferences_repository.py](../../backend/app/repositories/preferences_repository.py) | **Function reference:** [preferences and repairs](../modules/backend-preferences-repairs-functions.md) covers get/update/reset and key handling. | Concurrent row creation and database failure scenarios remain open. |
+| [repositories/preferences_repository.py](../../backend/app/repositories/preferences_repository.py) | **Function reference:** [preferences and repairs](../modules/backend-preferences-repairs-functions.md) covers get/update/reset and key handling. | Database failure scenarios remain open. |
 | [repositories/repair_suggestion_repository.py](../../backend/app/repositories/repair_suggestion_repository.py) | **Function reference:** [preferences and repairs](../modules/backend-preferences-repairs-functions.md) covers grouping, properties, persistence and mapping helpers. | Concurrent generation/save and every grouping edge case need further testing. |
 | [repositories/mcp_repository.py](../../backend/app/repositories/mcp_repository.py) | **Function reference:** [MCP bridge](../modules/mcp-backend-functions.md) covers dialect selection, rate limiting and user-scoped reads. | PostgreSQL contention and live MCP flows are not established by documentation. |
 
@@ -59,6 +59,7 @@ The following files primarily declare fields and relationships rather than workf
 | [models/repair_suggestion.py](../../backend/app/models/repair_suggestion.py) | **Summary:** suggestion ownership, group uniqueness and nullable scan reference in [preferences and repairs](../modules/backend-preferences-repairs-functions.md). |
 | [models/mcp.py](../../backend/app/models/mcp.py) | **Summary:** identity links and rate-limit rows in [MCP bridge](../modules/mcp-backend-functions.md). |
 | [schemas/auth.py](../../backend/app/schemas/auth.py) | **Function reference plus summary:** [authentication](../modules/backend-auth-functions.md) lists request models and named validators; all payload/error combinations are not tested here. |
+| [schemas/input_rules.py](../../backend/app/schemas/input_rules.py) | **Summary:** shared rules for text, addresses and ignored patterns in [API functions](../modules/backend-api-functions.md). |
 | [schemas/preferences.py](../../backend/app/schemas/preferences.py) | **Function reference plus summary:** [preferences and repairs](../modules/backend-preferences-repairs-functions.md) explains the severity validator, bounds and update/response shape; not every field is individually traced to a consumer. |
 | [schemas/scan.py](../../backend/app/schemas/scan.py) | **Summary:** request bounds and result fields in [scanning](../modules/backend-scanning.md) and [API functions](../modules/backend-api-functions.md); no field-by-field contract table. |
 | [schemas/history.py](../../backend/app/schemas/history.py) | **Summary:** list/detail mapping in [scan repository](../modules/backend-scan-repository-functions.md); all fields are not individually documented. |
@@ -66,7 +67,7 @@ The following files primarily declare fields and relationships rather than workf
 
 ## Alembic migrations and setup
 
-[Database migrations](../architecture/database-migrations.md) gives a linked revision-by-revision upgrade overview. All 18 revisions below are **summary**, not function-level documentation of every `upgrade`/`downgrade` statement or proof of applied database state. The f076 file is existing uncommitted work. Migration graph and selected f075 operations have test coverage described in [backend tests](../engineering/backend-tests-and-benchmarks.md), but the full chain has not been executed or validated against a deployed database in this documentation pass.
+[Database migrations](../architecture/database-migrations.md) gives a linked revision-by-revision upgrade overview. All 20 revisions below are **summary**, not function-level documentation of every `upgrade`/`downgrade` statement or proof of applied database state. The f076 file is existing uncommitted work. Migration graph and selected f075 operations have test coverage described in [backend tests](../engineering/backend-tests-and-benchmarks.md), but the full chain has not been executed or validated against a deployed database in this documentation pass.
 
 | Revision source | Revision source | Revision source |
 | --- | --- | --- |
@@ -76,6 +77,7 @@ The following files primarily declare fields and relationships rather than workf
 | [f068 suggestions](../../backend/alembic/versions/9848b576f068_create_repair_suggestions.py) | [f069 scan scoping](../../backend/alembic/versions/9848b576f069_scope_repair_suggestions_to_scan_run.py) | [f070 screenshots](../../backend/alembic/versions/9848b576f070_persist_issue_screenshots.py) |
 | [f071 reset tokens](../../backend/alembic/versions/9848b576f071_add_password_reset_tokens.py) | [f072 notifications](../../backend/alembic/versions/9848b576f072_add_notification_preferences.py) | [f073 cancellation](../../backend/alembic/versions/9848b576f073_add_scan_cancel_request.py) |
 | [f074 WCAG default](../../backend/alembic/versions/9848b576f074_default_wcag_standard_wcag21aa.py) | [f075 indexes](../../backend/alembic/versions/9848b576f075_add_scan_performance_indexes.py) | [f076 MCP links](../../backend/alembic/versions/9848b576f076_add_mcp_account_links.py) |
+| [f077 confirmed emails](../../backend/alembic/versions/9848b576f077_add_email_verification.py) | [f078 pages not scanned](../../backend/alembic/versions/9848b576f078_add_unscanned_pages.py) | |
 
 | Other backend-owned file | Status and boundary |
 | --- | --- |

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { fetchSavedScan, type SavedScanDetail, type SavedScanIssue } from "@/lib/saved-scans"
+import { compareScans, type UncheckedPage } from "@/lib/scan-comparison"
 import { useAuth } from "@/lib/contexts/AuthContext"
 import { cn } from "@/lib/utils"
 
@@ -19,15 +20,6 @@ function formatDate(iso: string) {
     hour: "2-digit",
     minute: "2-digit",
   })
-}
-
-function getIssueKey(issue: SavedScanIssue) {
-  const locator =
-    issue.dom_path?.trim() ||
-    issue.source_hint?.trim() ||
-    issue.element.trim()
-  const text = issue.text_preview?.trim() || ""
-  return `${issue.rule_id}::${locator}::${text}`
 }
 
 export function ScanHistoryCompareView({ compareIds, onBack }: ScanHistoryCompareViewProps) {
@@ -98,35 +90,19 @@ export function ScanHistoryCompareView({ compareIds, onBack }: ScanHistoryCompar
 
   const [oldScan, newScan] = scans
 
-  // Calculate issue diffs
-  const oldIssuesMap = new Map(oldScan.issues.map((i) => [getIssueKey(i), i]))
-  const newIssuesMap = new Map(newScan.issues.map((i) => [getIssueKey(i), i]))
-
-  const resolvedIssues: SavedScanIssue[] = []
-  const newIssues: SavedScanIssue[] = []
-  const persistentIssues: SavedScanIssue[] = []
-
-  // Check what was resolved or persisted
-  for (const [key, oldIssue] of oldIssuesMap) {
-    if (newIssuesMap.has(key)) {
-      persistentIssues.push(oldIssue)
-    } else {
-      resolvedIssues.push(oldIssue)
-    }
-  }
-
-  // Check what is new
-  for (const [key, newIssue] of newIssuesMap) {
-    if (!oldIssuesMap.has(key)) {
-      newIssues.push(newIssue)
-    }
-  }
+  const comparison = compareScans(oldScan, newScan)
+  const { sharedPageCount, onlyInOlder, onlyInNewer } = comparison
+  const resolvedIssues = comparison.resolved
+  const persistentIssues = comparison.persistent
+  const newIssues = comparison.added
+  const hasSharedPages = sharedPageCount > 0
+  const pagesDiffer = onlyInOlder.length > 0 || onlyInNewer.length > 0
 
   const oldScore = oldScan.score
   const newScore = newScan.score
   const scoreDiff = oldScore != null && newScore != null ? newScore - oldScore : 0
-  const totalDiff = newScan.summary.total_issues - oldScan.summary.total_issues
-  const highDiff = newScan.summary.high - oldScan.summary.high
+  const totalDiff = comparison.after.total - comparison.before.total
+  const highDiff = comparison.after.high - comparison.before.high
 
   return (
     <div className="flex animate-in fade-in flex-col gap-6">
@@ -148,6 +124,14 @@ export function ScanHistoryCompareView({ compareIds, onBack }: ScanHistoryCompar
         </div>
       </div>
 
+      {(pagesDiffer || !hasSharedPages) && (
+        <p className="rounded-[18px] border border-border bg-card p-5 text-sm text-muted-foreground">
+          {hasSharedPages
+            ? `These scans did not check the same pages. The numbers below only count the ${sharedPageCount} ${sharedPageCount === 1 ? "page" : "pages"} that both scans checked.`
+            : "These scans have no page in common, so their problems cannot be compared."}
+        </p>
+      )}
+
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <DiffCard
           title="Score"
@@ -155,22 +139,29 @@ export function ScanHistoryCompareView({ compareIds, onBack }: ScanHistoryCompar
           newValue={newScore}
           diff={scoreDiff}
           invertColors // Positive diff is good
+          notComparableReason={
+            pagesDiffer
+              ? "The score covers all pages of a scan, and these scans checked different pages."
+              : undefined
+          }
         />
-        <DiffCard
-          title="Total Issues"
-          oldValue={oldScan.summary.total_issues}
-          newValue={newScan.summary.total_issues}
-          diff={totalDiff}
-        />
-        <DiffCard
-          title="High Severity Issues"
-          oldValue={oldScan.summary.high}
-          newValue={newScan.summary.high}
-          diff={highDiff}
-        />
+        {hasSharedPages && <>
+          <DiffCard
+            title="Total Issues"
+            oldValue={comparison.before.total}
+            newValue={comparison.after.total}
+            diff={totalDiff}
+          />
+          <DiffCard
+            title="High Severity Issues"
+            oldValue={comparison.before.high}
+            newValue={comparison.after.high}
+            diff={highDiff}
+          />
+        </>}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      {hasSharedPages && <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="rounded-[18px] border border-border bg-card p-5">
           <div className="flex items-center justify-between border-b border-border pb-3">
             <h3 className="font-medium text-severity-minor-text">Resolved ({resolvedIssues.length})</h3>
@@ -215,12 +206,53 @@ export function ScanHistoryCompareView({ compareIds, onBack }: ScanHistoryCompar
             )}
           </div>
         </div>
-      </div>
+      </div>}
+
+      {onlyInOlder.length > 0 && (
+        <UncheckedPagesCard
+          title="Not checked this time"
+          description="The newer scan did not check these pages, so their problems may still be there."
+          pages={onlyInOlder}
+          countSuffix="in the older scan"
+        />
+      )}
+      {onlyInNewer.length > 0 && (
+        <UncheckedPagesCard title="Checked only in the newer scan" pages={onlyInNewer} countSuffix="found" />
+      )}
     </div>
   )
 }
 
-function DiffCard({ title, oldValue, newValue, diff, invertColors = false }: { title: string, oldValue: number | null, newValue: number | null, diff: number, invertColors?: boolean }) {
+function UncheckedPagesCard({ title, description, pages, countSuffix }: { title: string, description?: string, pages: UncheckedPage[], countSuffix: string }) {
+  return (
+    <div className="rounded-[18px] border border-border bg-card p-5">
+      <h3 className="font-medium text-foreground">{title} ({pages.length})</h3>
+      {description && <p className="mt-1 text-xs text-muted-foreground">{description}</p>}
+      <ul className="mt-3 flex flex-col gap-2">
+        {pages.map(({ url, issueCount }) => (
+          <li key={url} className="rounded-[10px] border border-border/50 bg-muted/30 p-2.5">
+            <p className="break-all text-sm text-foreground">{url}</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {issueCount} {issueCount === 1 ? "problem" : "problems"} {countSuffix}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function DiffCard({ title, oldValue, newValue, diff, invertColors = false, notComparableReason }: { title: string, oldValue: number | null, newValue: number | null, diff: number, invertColors?: boolean, notComparableReason?: string }) {
+  if (notComparableReason) {
+    return (
+      <div className="rounded-[18px] border border-border bg-card p-5">
+        <h3 className="text-sm font-medium text-muted-foreground">{title}</h3>
+        <div className="mt-2 text-sm font-semibold text-foreground">Not comparable</div>
+        <p className="mt-1 text-xs text-muted-foreground">{notComparableReason}</p>
+      </div>
+    )
+  }
+
   if (oldValue == null || newValue == null) {
     return (
       <div className="rounded-[18px] border border-border bg-card p-5">

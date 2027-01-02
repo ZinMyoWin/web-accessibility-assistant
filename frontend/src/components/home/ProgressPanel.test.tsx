@@ -21,6 +21,17 @@ describe("ProgressPanel", () => {
     expect(screen.getByText("42%")).toBeInTheDocument()
   })
 
+  it("moves the bar without an animation when the user turned it off", () => {
+    const panel = { progress: 42, progressText: "Scanning pages", progressState: "active" } as const
+    const { rerender } = render(<ProgressPanel {...panel} />)
+    const bar = screen.getByRole("progressbar").firstElementChild
+    expect(bar).toHaveClass("transition-[width]")
+
+    rerender(<ProgressPanel {...panel} animate={false} />)
+    expect(bar).not.toHaveClass("transition-[width]")
+    expect(bar).toHaveStyle({ width: "42%" })
+  })
+
   it("renders completed scan state", () => {
     render(
       <ProgressPanel

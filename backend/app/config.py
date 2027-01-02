@@ -61,12 +61,3 @@ def get_scan_execution_mode() -> str:
     if mode == SCAN_EXECUTION_MODE_WORKER:
         return SCAN_EXECUTION_MODE_WORKER
     return SCAN_EXECUTION_MODE_BACKGROUND
-
-
-def get_password_reset_link_logging_enabled() -> bool:
-    return os.getenv("PASSWORD_RESET_LOG_LINKS", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }

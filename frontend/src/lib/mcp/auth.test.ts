@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createServer, type Server } from "node:http"
 import { AddressInfo } from "node:net"
-import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from "jose"
+import { decodeJwt, exportJWK, generateKeyPair, jwtVerify, SignJWT } from "jose"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { authenticate, createDelegation } from "./auth"
 
@@ -45,6 +45,36 @@ function request(accessToken?: string) {
 }
 
 describe("MCP OAuth access tokens", () => {
+  it("reports a failed key download as temporary, so the client keeps its login", async () => {
+    let requests = 0
+    const broken = createServer((_request, response) => {
+      requests += 1
+      response.writeHead(500).end()
+    })
+    await new Promise<void>((resolve) => broken.listen(0, "127.0.0.1", resolve))
+    const brokenUrl = `http://127.0.0.1:${(broken.address() as AddressInfo).port}/jwks`
+    try {
+      await expect(authenticate(request(await token()), { ...config(), jwksUrl: brokenUrl }))
+        .rejects.toMatchObject({ status: 503, code: "temporarily_unavailable" })
+      expect(requests).toBe(2)
+    } finally {
+      await new Promise((resolve) => broken.close(resolve))
+    }
+  })
+
+  it("accepts a login provider whose clock is a few seconds ahead", async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const identity = await authenticate(request(await token({ iat: now + 5, nbf: now + 5 })), config())
+    expect(identity.subject).toBe("user-alpha")
+  })
+
+  it("always creates an internal assertion that ends after it starts", async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const identity = await authenticate(request(await token({ exp: now - 10 })), config())
+    const claims = decodeJwt(await createDelegation(identity, config()))
+    expect(claims.exp!).toBeGreaterThan(claims.iat!)
+  })
+
   it("validates a real issuer-signed access token against an HTTP JWKS endpoint", async () => {
     const accessToken = await token()
     const identity = await authenticate(request(accessToken), config())

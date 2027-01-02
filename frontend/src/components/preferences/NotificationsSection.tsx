@@ -91,12 +91,12 @@ export function NotificationsSection({ draft, updateDraft }: NotificationsSectio
       </FieldRow>
 
       <FieldRow
-        label="Notify on high severity issues"
-        hint="Surface an alert whenever a completed scan finds high severity issues"
+        label="Alert on issue severity"
+        hint="Show an alert when a scan finds issues of the severities you select below"
         horizontal
       >
         <Switch
-          aria-label="Notify on high severity issues"
+          aria-label="Alert on issue severity"
           checked={draft.notify_on_high_severity}
           onCheckedChange={(val) => updateDraft({ notify_on_high_severity: val })}
         />
@@ -144,9 +144,11 @@ export function NotificationsSection({ draft, updateDraft }: NotificationsSectio
 
       {/* Severity levels */}
       <div className="flex flex-col gap-2">
-        <span className="text-sm font-medium text-foreground">Alert on severity</span>
+        <span className="text-sm font-medium text-foreground">Severities</span>
         <span className="mb-1 text-xs text-muted-foreground">
-          Trigger an alert whenever a new scan finds issues of these severities
+          {draft.notify_on_high_severity
+            ? "A scan with one of these severities shows an alert"
+            : "Turn on “Alert on issue severity” to use this choice"}
         </span>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Alert severity levels">
           {severities.map((sev) => {
@@ -160,13 +162,15 @@ export function NotificationsSection({ draft, updateDraft }: NotificationsSectio
                   "flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-[10px] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring border px-2 py-2 text-sm font-medium transition-all",
                   checked
                     ? `${colors.bg} ${colors.border} ${colors.text}`
-                    : "border-input bg-muted text-muted-foreground"
+                    : "border-input bg-muted text-muted-foreground",
+                  !draft.notify_on_high_severity && "cursor-not-allowed opacity-50"
                 )}
               >
                 <input
                   type="checkbox"
                   className="peer sr-only"
                   checked={checked}
+                  disabled={!draft.notify_on_high_severity}
                   aria-label={`Alert on ${sev.label.toLowerCase()} severity issues`}
                   onChange={() => toggleSeverity(sev.key)}
                 />

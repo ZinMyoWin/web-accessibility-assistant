@@ -1,8 +1,8 @@
-"""In-process token-bucket rate limiting for authentication and scan endpoints.
+"""In-process token-bucket rate limiting for authentication, scan and AI repair endpoints.
 
 The limits are deliberately simple so they add no dependency and no network
-hop: one token bucket per identity key (authenticated user id for scans, client
-IP for auth) held in a module-level registry.
+hop: one token bucket per identity key (authenticated user id for scans and AI
+repairs, client IP for auth) held in a module-level registry.
 
 Environment knobs
 -----------------
@@ -10,9 +10,13 @@ Environment knobs
     Master switch. When disabled, every ``check_rate_limit`` call allows.
 ``RATE_LIMIT_SCAN_PER_MINUTE`` (default ``30``)
     Per-authenticated-user limit for ``POST /scan/page``.
+``RATE_LIMIT_REPAIR_PER_MINUTE`` (default ``10``)
+    Per-authenticated-user limit for AI repair generation. Only requests that
+    call the AI service count; a saved answer is free.
 ``RATE_LIMIT_AUTH_PER_MINUTE`` (default ``10``)
-    Per-client-IP limit for ``/auth/signup``, ``/auth/login`` and
-    ``/auth/forgot-password``.
+    Per-client-IP limit for ``/auth/signup``, ``/auth/login``,
+    ``/auth/verify-email``, ``/auth/forgot-password`` and
+    ``/auth/reset-password``.
 
 IMPORTANT: this limiter is **per process**. With multiple API processes or
 containers behind a load balancer each process keeps its own buckets, so the
@@ -31,17 +35,21 @@ from typing import Callable
 
 DEFAULT_SCAN_LIMIT_PER_MINUTE = 30
 DEFAULT_AUTH_LIMIT_PER_MINUTE = 10
+DEFAULT_REPAIR_LIMIT_PER_MINUTE = 10
 SCAN_SCOPE = "scan"
 AUTH_SCOPE = "auth"
+REPAIR_SCOPE = "repair"
 
 _DISABLED_VALUES = frozenset({"0", "false", "no", "off"})
 _DEFAULT_LIMITS: dict[str, int] = {
     SCAN_SCOPE: DEFAULT_SCAN_LIMIT_PER_MINUTE,
     AUTH_SCOPE: DEFAULT_AUTH_LIMIT_PER_MINUTE,
+    REPAIR_SCOPE: DEFAULT_REPAIR_LIMIT_PER_MINUTE,
 }
 _ENV_NAMES: dict[str, str] = {
     SCAN_SCOPE: "RATE_LIMIT_SCAN_PER_MINUTE",
     AUTH_SCOPE: "RATE_LIMIT_AUTH_PER_MINUTE",
+    REPAIR_SCOPE: "RATE_LIMIT_REPAIR_PER_MINUTE",
 }
 _IDLE_BUCKET_SECONDS = 300.0
 _PRUNE_INTERVAL_SECONDS = 60.0

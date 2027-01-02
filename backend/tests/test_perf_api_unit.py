@@ -328,7 +328,9 @@ def test_migrations_have_single_head_and_preserve_f075_ancestry():
     config = Config(str(BACKEND_DIR / "alembic.ini"))
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["9848b576f076"]
+    assert script.get_heads() == ["9848b576f078"]
+    assert script.get_revision("9848b576f078").down_revision == "9848b576f077"
+    assert script.get_revision("9848b576f077").down_revision == "9848b576f076"
     assert script.get_revision("9848b576f076").down_revision == "9848b576f075"
     revision = script.get_revision("9848b576f075")
     assert revision.down_revision == "9848b576f074"
@@ -343,6 +345,10 @@ def test_migration_f075_creates_and_drops_expected_indexes_on_sqlite():
         operations = Operations(MigrationContext.configure(connection))
         migration.op = operations
         try:
+            # The models list these indexes too, so create_all has made them.
+            # Go back to the database as it was before this migration.
+            migration.downgrade()
+
             for table_name, expected_names in EXPECTED_F075_INDEXES.items():
                 existing_names = {
                     index["name"] for index in inspect(connection).get_indexes(table_name)

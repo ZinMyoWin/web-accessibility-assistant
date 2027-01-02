@@ -17,9 +17,12 @@ This folder contains deeper project documentation. Start with the root `README.m
 - [Testing and operations](engineering/testing-and-operations.md): checks, migration safety and deployment caveats.
 - Test references: [frontend suites and fixtures](engineering/frontend-tests.md), [backend suites and benchmarks](engineering/backend-tests-and-benchmarks.md).
 - [Database migration history](architecture/database-migrations.md): revision map, backfills and upgrade/downgrade cautions.
+- [Full project audit, 30 December 2026](audits/2026-12-30-full-project-audit.md): every bug that was found, its cause, its fix and the results.
+- [Second bug hunt, 31 December 2026](audits/2026-12-31-second-bug-hunt.md): 25 more bugs, each with its proof. The 7 serious ones are fixed; 17 smaller ones are still open.
 - [Audit findings](audits/code-quality-report.md): source-based risks and recommended follow-up.
 - [Audit progress and coverage](PROGRESS.md): completed evidence, remaining work and validation limits.
 - [Refactoring decisions](audits/refactoring-changelog.md): changes made and decisions deferred.
+- [Account emails](guides/account-emails.md): why addresses are confirmed, the local mode that sends nothing, and the Brevo setup.
 - [MCP integration](guides/mcp-integration.md): optional authenticated remote AI
   access, tool inventory, OAuth/account linking, deployment, and client setup.
 - [MCP production runbook](guides/mcp-production-runbook.md) covers the hosted Auth0

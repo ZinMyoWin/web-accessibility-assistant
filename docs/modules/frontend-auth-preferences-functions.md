@@ -27,7 +27,7 @@ sequenceDiagram
 | Function | Inputs and outcome | Calls, effects, and errors |
 | --- | --- | --- |
 | `signIn` | Email, password, optional `remember` (default false); resolves without a value on success. | Calls NextAuth credentials sign-in with `mode: login`, the boolean converted to a string, and `redirect: false`. If the response is absent or not OK it throws a general invalid-credentials message. The [login page](<../../frontend/src/app/(auth)/login/page.tsx>) catches errors and navigates on success. |
-| `signUp` | Name, email, password; resolves without a value on success. | Calls the same provider with `mode: signup` and `redirect: false`; it throws a general account-creation message when the response is not OK. The [register page](<../../frontend/src/app/(auth)/register/page.tsx>) subsequently calls `signIn` with remember enabled and navigates. The legacy [AuthCard](../../frontend/src/components/auth/AuthCard.tsx) instead calls `signUp` and then navigates. |
+| `confirmEmail` | Token of the emailed link and the password; resolves without a value on success. | Calls the credentials provider with `verificationToken`, `remember` on and `redirect: false`. The [confirm page](<../../frontend/src/app/(auth)/verify-email/page.tsx>) uses it. It throws a clear message for a wrong password, an old link or a server that is down. |
 | `signInWithGoogle` | Optional callback URL, default `/dashboard`; resolves without a value after awaiting NextAuth. | Starts the Google provider flow. [GoogleButton](../../frontend/src/components/auth/GoogleButton.tsx) sets a loading state and catches a rejected start with a general message; the button is rendered even when the provider is not registered. |
 | `signOut` | No arguments; resolves after local NextAuth sign-out. | When a backend token exists, first awaits `logout(token)`, then calls NextAuth sign-out with `redirect: false`. DashboardShell navigates to login after it resolves. A network rejection from backend logout interrupts this sequence before the local session is cleared. |
 
@@ -37,11 +37,11 @@ The server-side [auth-options.ts](../../frontend/src/lib/auth-options.ts) config
 
 ### Credentials `authorize(rawCredentials)`
 
-1. Normalize email by trimming and lowercasing, use an empty password if absent, and select `signup` only for that exact mode; all other values select `login`.
-2. Return `null` if email or password is empty. Otherwise POST JSON to backend `/auth/signup` or `/auth/login`, including a trimmed name for signup.
-3. Return `null` for a non-success HTTP response. For a successful JSON response, return a NextAuth user with ID, name, email, creation time, backend access token, and `remember` true only when the submitted string is `"true"`.
+1. Normalize email by trimming and lowercasing, and use an empty password if absent.
+2. Return `null` if the password is missing, or if there is neither an email nor a `verificationToken`. Otherwise POST JSON to backend `/auth/login`, or to `/auth/verify-email` when there is a `verificationToken`.
+3. Known problems become an error code that the login page can explain: 429 `rate_limited`, 403 `email_unconfirmed`, 400 for a link `link_invalid`, 5xx or no connection `unavailable`. Other failures, such as a wrong password, return `null`. For a successful response, return a NextAuth user with ID, name, email, creation time, backend access token, and `remember` true only when the submitted string is `"true"`.
 
-Network failures or invalid successful JSON can reject; this function does not catch them. Its response type is a TypeScript assertion, not runtime schema validation.
+The response type is a TypeScript assertion, not runtime schema validation.
 
 ### Google `signIn` callback and `exchangeGoogleProfile`
 
@@ -59,10 +59,10 @@ These functions in [auth.ts](../../frontend/src/lib/auth.ts) return promises. Un
 
 | Function | Input and result | How and where it is used |
 | --- | --- | --- |
-| `signup` / `login` | Signup payload `{name, email, password}` or login payload `{email, password}`; resolves to `{token, user}`. | Both call private `authRequest(path, payload)`, which POSTs JSON directly to the corresponding backend endpoint. Current page sign-in and signup use NextAuth's credentials provider instead; no static caller of these direct exports was found in the inspected `frontend/src` search. |
+| `signup` | `{name, email, password}`; resolves to the backend's `message` string. | POSTs to our own website, `/api/account/signup`. The [account route](<../../frontend/src/app/api/account/[action]/route.ts>) runs on the website server and passes the form on to `/auth/signup`, so the API can count attempts [per visitor](../guides/account-emails.md#limits). The register page calls it directly, because sign-up does not log in anymore. `signup`, `requestPasswordReset` and `resetPassword` share the private helper `postForMessage`, which also explains a server that cannot be reached. |
 | `fetchCurrentUser` | Bearer token; resolves to `AuthUser`. | No-store `GET /auth/me`; no static caller was found in the inspected frontend search. Do not assume it runs automatically when context status changes. |
-| `requestPasswordReset` | Email; resolves to the backend's `message` string. | POSTs `{email}` to `/auth/forgot-password`. The [forgot-password page](<../../frontend/src/app/(auth)/forgot-password/page.tsx>) displays the returned message or error. |
-| `resetPassword` | Reset token and new password; resolves to the backend's `message`. | POSTs `{token, password}` to `/auth/reset-password`. The [reset page](<../../frontend/src/app/(auth)/reset-password/page.tsx>) reads the query token, checks the password length, displays errors, and navigates to login after success. |
+| `requestPasswordReset` | Email; resolves to the backend's `message` string. | POSTs `{email}` to `/auth/forgot-password` through the account route. The [forgot-password page](<../../frontend/src/app/(auth)/forgot-password/page.tsx>) displays the returned message or error. |
+| `resetPassword` | Reset token and new password; resolves to the backend's `message`. | POSTs `{token, password}` to `/auth/reset-password` through the account route. The [reset page](<../../frontend/src/app/(auth)/reset-password/page.tsx>) reads the query token, checks the password length, displays errors, and navigates to login after success. |
 | `logout` | Backend token; resolves without a value. | POSTs `/auth/logout` with bearer authorization. It does **not** check `response.ok`: an HTTP error response still resolves, while a network failure rejects. Its current caller is `AuthContext.signOut`. |
 
 ## Preferences provider and functions
@@ -85,7 +85,7 @@ The input is a partial preferences object; on success the function updates conte
 
 The API key rule prevents an empty password input from unintentionally replacing an existing key: if `api_key` is defined but null, empty or whitespace, and `clear_api_key` is not truthy, the key field is removed from the outgoing copy. A nonblank key remains in the payload. When `clear_api_key` is truthy, a blank key is retained along with that flag. The [AI provider section](../../frontend/src/components/preferences/AiProviderSection.tsx) sets `clear_api_key: false` when typing and `api_key: ""` plus `clear_api_key: true` when Clear is pressed. The frontend sends the intent; backend behavior determines the actual key update.
 
-On a non-success response the function throws `Failed to save preferences.`; network and parse failures also reject. It does not set the provider's load-error state for save failures. The page catches save failures and shows a generic toast. Its local draft is separate from context until Save, and Discard restores the current context value. See [AiProviderSection.test.tsx](../../frontend/src/components/preferences/AiProviderSection.test.tsx) for UI key-control coverage.
+On a non-success response the function throws an `ApiError` with the server's message and status; network and parse failures also reject. It does not set the provider's load-error state for save failures. The page catches save failures. With status 422 the server did not accept a value, so the page shows its message, for example “The API key can have at most 512 characters.” For every other failure it shows “Failed to save preferences”. Its local draft is separate from context until Save, and Discard restores the current context value. See [AiProviderSection.test.tsx](../../frontend/src/components/preferences/AiProviderSection.test.tsx) for UI key-control coverage.
 
 ### `clearScanHistory()` and `resetPreferences()`
 

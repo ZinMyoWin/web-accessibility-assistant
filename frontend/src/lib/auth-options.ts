@@ -1,10 +1,9 @@
 import type { AuthOptions, User } from "next-auth"
 import CredentialsProvider from "next-auth/providers/credentials"
 import GoogleProvider from "next-auth/providers/google"
-import { API_BASE_URL } from "@/lib/api"
+import { AUTH_API_BASE_URL, visitorHeaders } from "@/lib/api-server"
 import type { AuthResponse } from "@/lib/auth"
-
-const AUTH_API_BASE_URL = process.env.AUTH_API_BASE_URL ?? API_BASE_URL
+import type { AuthErrorCode } from "@/lib/auth-errors"
 
 // Session lifetimes (seconds). The backend session JWT expires in 7 days, so we
 // cap the "remember me" lifetime to match; without it we use a short-lived
@@ -16,11 +15,15 @@ const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET
 
 type Credentials = {
-  name?: string
   email?: string
   password?: string
-  mode?: string
+  verificationToken?: string
   remember?: string
+}
+
+/** Throwing an error with a code makes NextAuth send that code to the login page. */
+function authError(code: AuthErrorCode): Error {
+  return new Error(code)
 }
 
 /**
@@ -72,36 +75,34 @@ const providers: AuthOptions["providers"] = [
   CredentialsProvider({
     name: "Email and password",
     credentials: {
-      name: { label: "Name", type: "text" },
       email: { label: "Email", type: "email" },
       password: { label: "Password", type: "password" },
-      mode: { label: "Mode", type: "text" },
+      // Only sent by the page behind the "confirm your email" link.
+      verificationToken: { label: "Confirmation link", type: "text" },
       remember: { label: "Remember", type: "text" },
     },
-    async authorize(rawCredentials) {
+    async authorize(rawCredentials, request) {
       const credentials = rawCredentials as Credentials | undefined
       const email = credentials?.email?.trim().toLowerCase()
       const password = credentials?.password ?? ""
-      const mode = credentials?.mode === "signup" ? "signup" : "login"
+      const token = credentials?.verificationToken
 
-      if (!email || !password) {
+      if (!password || (!email && !token)) {
         return null
       }
 
-      const response = await fetch(`${AUTH_API_BASE_URL}/auth/${mode}`, {
+      const response = await fetch(`${AUTH_API_BASE_URL}/auth/${token ? "verify-email" : "login"}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          mode === "signup"
-            ? {
-                name: credentials?.name?.trim() ?? "",
-                email,
-                password,
-              }
-            : { email, password }
-        ),
+        headers: { "Content-Type": "application/json", ...visitorHeaders(request?.headers?.["x-real-ip"]) },
+        body: JSON.stringify(token ? { token, password } : { email, password }),
+      }).catch(() => {
+        throw authError("unavailable")
       })
 
+      if (response.status === 429) throw authError("rate_limited")
+      if (response.status === 403) throw authError("email_unconfirmed")
+      if (token && [400, 422].includes(response.status)) throw authError("link_invalid")
+      if (response.status >= 500) throw authError("unavailable")
       if (!response.ok) {
         return null
       }
@@ -152,17 +153,21 @@ export const authOptions: AuthOptions = {
 
       // Replace the Google identity with a backend-issued session token.
       const googleProfile = profile as
-        | { email?: string; name?: string; sub?: string }
+        | { email?: string; email_verified?: boolean; name?: string; sub?: string }
         | undefined
-      const email = googleProfile?.email ?? user.email ?? ""
-      const sub = googleProfile?.sub ?? account.providerAccountId
+      // An unverified address may belong to somebody else.
+      if (googleProfile?.email_verified !== true) {
+        return false
+      }
+      const email = googleProfile.email ?? user.email ?? ""
+      const sub = googleProfile.sub ?? account.providerAccountId
       if (!email || !sub) {
         return false
       }
 
       const exchanged = await exchangeGoogleProfile({
         email,
-        name: googleProfile?.name ?? user.name ?? email.split("@")[0],
+        name: googleProfile.name ?? user.name ?? email.split("@")[0],
         sub,
       })
       if (!exchanged) {

@@ -8,9 +8,10 @@ import {
   pollScanUntilComplete,
   mapSavedScanToScanResponse,
 } from "@/lib/scan-polling"
-import { API, EMPTY_SUMMARY } from "@/components/home/constants"
+import { EMPTY_SUMMARY } from "@/components/home/constants"
 import type { ScanResponse } from "@/components/home/types"
-import { authHeaders } from "@/lib/api"
+import { apiFetch } from "@/lib/api"
+import { getApiErrorMessage } from "@/lib/api-error"
 import { useAuth } from "@/lib/contexts/AuthContext"
 import type { AppPreferences } from "@/lib/contexts/PreferencesContext"
 import {
@@ -22,16 +23,15 @@ import {
 } from "@/lib/scan-notifications"
 import {
   cancelSavedScan,
+  fetchSavedScans,
   prioritizeScanQueuePage,
   removeScanQueuePage,
   type SavedScanDetail,
+  type SavedScanListItem,
 } from "@/lib/saved-scans"
+import { normalizeWebsiteUrl } from "@/lib/website-url"
 
 export { ScanCancelledError } from "@/lib/scan-polling"
-
-type ScanErrorBody = {
-  detail?: string
-}
 
 export type DashboardScanPreferences = Pick<
   AppPreferences,
@@ -48,7 +48,7 @@ export type DashboardScanPreferences = Pick<
 
 const SYNC_CRAWL_PAGE_LIMIT = 5
 
-export function useDashboardScan() {
+export function useDashboardScan(preferences: DashboardScanPreferences) {
   const { token } = useAuth()
   const [url, setUrl] = useState("")
   const [result, setResult] = useState<ScanResponse | null>(null)
@@ -73,7 +73,25 @@ export function useDashboardScan() {
   const cancelConfirmedRef = useRef(false)
   const scanControllerRef = useRef<AbortController | null>(null)
 
+  // A scan can take minutes. Its end must use the settings of that moment.
+  const preferencesRef = useRef(preferences)
+  preferencesRef.current = preferences
+
   useEffect(() => () => scanControllerRef.current?.abort(), [])
+
+  // Leaving the dashboard does not stop a scan on the server, so look for one.
+  useEffect(() => {
+    if (!token) return
+    let closed = false
+    void findUnfinishedScan(token).then((scan) => {
+      // The user may have started another scan before this answer arrived.
+      if (scan && !closed && !scanControllerRef.current) void resumeScan(scan)
+    })
+    return () => {
+      closed = true
+    }
+    // Only a new login or a new visit should look again, not every render.
+  }, [token])
 
   function getLatestScan(): SavedScanDetail | null {
     return latestScanRef.current
@@ -86,8 +104,7 @@ export function useDashboardScan() {
       summary: ScanResponse["summary"]
       pagesScanned: number
       errorMessage?: string | null
-    },
-    preferences: ScanNotificationPreferences
+    }
   ) {
     setNotifications(
       evaluateScanNotifications({
@@ -96,12 +113,12 @@ export function useDashboardScan() {
         score: scan?.score ?? null,
         errorMessage: fallback.errorMessage ?? scan?.error_message ?? null,
         pagesScanned: scan?.pages_scanned ?? fallback.pagesScanned,
-        preferences,
+        preferences: preferencesRef.current,
       })
     )
   }
 
-  async function handleScan(mode: "single" | "multi", preferences: DashboardScanPreferences) {
+  async function handleScan(mode: "single" | "multi") {
     if (isScanning || !url.trim()) {
       return
     }
@@ -110,26 +127,17 @@ export function useDashboardScan() {
       return
     }
 
-    setIsScanning(true)
-    setError("")
-    setResult(null)
-    setActiveScan(null)
-    setNotifications([])
-    setIsCancelling(false)
-    cancelConfirmedRef.current = false
-    latestScanRef.current = null
-    const controller = new AbortController()
-    scanControllerRef.current = controller
-    beginProgress(mode)
-    let pendingScanId: string | null | undefined
-
-    try {
-      const response = await fetch(`${API}/scan/page`, {
+    // Show the completed address, so the user sees what is scanned.
+    const address = normalizeWebsiteUrl(url)
+    setUrl(address)
+    await runScan(async (signal) => {
+      beginProgress(mode)
+      const response = await apiFetch("/scan/page", token, {
         method: "POST",
-        signal: controller.signal,
-        headers: authHeaders(token, { "Content-Type": "application/json" }),
+        signal,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          url,
+          url: address,
           mode,
           page_limit: Math.min(preferences.default_page_limit, SYNC_CRAWL_PAGE_LIMIT),
           crawl_depth: preferences.crawl_depth,
@@ -143,11 +151,38 @@ export function useDashboardScan() {
       })
 
       if (!response.ok) {
-        const body = (await response.json()) as ScanErrorBody
-        throw new Error(body.detail || "Scan request failed.")
+        throw new Error(await getApiErrorMessage(response, "Scan request failed."))
       }
+      return (await response.json()) as ScanResponse
+    }, token)
+  }
 
-      const data = (await response.json()) as ScanResponse
+  /** Show a scan that was started during an earlier visit. */
+  async function resumeScan(scan: SavedScanListItem) {
+    if (!token) return
+    setUrl((current) => current || scan.requested_url)
+    await runScan(async () => mapSavedScanToScanResponse({ ...scan, issues: [] }), token)
+  }
+
+  /** Follow a scan from its first answer until it ends, and show every step. */
+  async function runScan(
+    getFirstAnswer: (signal: AbortSignal) => Promise<ScanResponse>,
+    token: string
+  ) {
+    setIsScanning(true)
+    setError("")
+    setResult(null)
+    setActiveScan(null)
+    setNotifications([])
+    setIsCancelling(false)
+    cancelConfirmedRef.current = false
+    latestScanRef.current = null
+    const controller = new AbortController()
+    scanControllerRef.current = controller
+    let pendingScanId: string | null | undefined
+
+    try {
+      const data = await getFirstAnswer(controller.signal)
       pendingScanId = isPendingScan(data) ? data.scan_id : null
 
       if (isPendingScan(data)) {
@@ -210,8 +245,7 @@ export function useDashboardScan() {
           status: completedData.status ?? "complete",
           summary: completedData.summary,
           pagesScanned: completedData.pages_scanned,
-        },
-        preferences
+        }
       )
     } catch (scanError) {
       if (controller.signal.aborted) return
@@ -249,8 +283,7 @@ export function useDashboardScan() {
           summary: terminalScan?.summary ?? EMPTY_SUMMARY,
           pagesScanned: terminalScan?.pages_scanned ?? 0,
           errorMessage: message,
-        },
-        preferences
+        }
       )
     } finally {
       stopProgress()
@@ -390,6 +423,20 @@ export function useDashboardScan() {
     dismissNotification,
     removeQueuedPage,
     prioritizeQueuedPage,
+  }
+}
+
+/** The newest scan that is waiting or running. Without an answer, the page just stays ready. */
+async function findUnfinishedScan(token: string): Promise<SavedScanListItem | undefined> {
+  try {
+    const lists = await Promise.all(
+      (["queued", "running"] as const).map((status) => fetchSavedScans(token, { status, limit: 1 }))
+    )
+    return lists
+      .flatMap((list) => list.items)
+      .sort((a, b) => b.started_at.localeCompare(a.started_at))[0]
+  } catch {
+    return undefined
   }
 }
 

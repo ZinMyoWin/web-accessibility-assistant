@@ -123,7 +123,10 @@ SCAN_EXECUTION_MODE=worker
 SCAN_WORKER_STALE_AFTER_SECONDS=300
 AUTH_JWT_SECRET=replace-with-a-long-random-backend-secret
 FRONTEND_BASE_URL=http://localhost:3000
-PASSWORD_RESET_LOG_LINKS=false
+EMAIL_DELIVERY=log
+BREVO_API_KEY=
+EMAIL_FROM_ADDRESS=
+EMAIL_FROM_NAME=AccessAudit
 CLOUDINARY_URL=
 CLOUDINARY_SCREENSHOT_FOLDER=accessaudit/issue-screenshots
 CLOUDINARY_SCREENSHOT_FALLBACK=
@@ -136,12 +139,14 @@ Optional performance, reliability and observability variables (defaults shown; a
 ```text
 SCAN_BROWSER_REUSE_ENABLED=true      # worker reuses one Chromium across jobs
 SCAN_BROWSER_MAX_JOBS=250            # recycle the reused browser after N jobs
-SCAN_RENDER_IDLE_TIMEOUT_MS=1500     # networkidle ceiling per page
-SCAN_RENDER_SETTLE_MS=100            # extra settle time after load
-SCAN_MAX_SCREENSHOTS=10              # unique screenshots captured per page
+SCAN_RENDER_IDLE_TIMEOUT_MS=1500     # longest wait for a page that never becomes quiet
+SCAN_RENDER_QUIET_MS=500             # a page is ready when nothing was added for this long
+SCAN_RENDER_SETTLE_MS=0              # fixed extra wait for every page
+SCAN_PAGE_CONCURRENCY=2              # tabs in one multi-page scan, 1-4 (default 1 below 1 GB of memory)
+SCAN_MAX_SCREENSHOTS=20              # most element pictures per page
 SCAN_MAX_SECONDS=240                 # multi-page wall-clock time budget
 AXE_SCRIPT_PATH=                     # override the vendored axe-core asset path
-SCAN_ALLOW_PRIVATE_TARGETS=false     # recommended in production (default true for local demos)
+SCAN_ALLOW_PRIVATE_TARGETS=false     # set this on public servers (local default: true)
 DB_POOL_SIZE=5
 DB_MAX_OVERFLOW=10
 DB_POOL_TIMEOUT=30
@@ -149,6 +154,7 @@ DB_POOL_RECYCLE=1800
 DB_POOL_PRE_PING=true
 RATE_LIMIT_ENABLED=true
 RATE_LIMIT_SCAN_PER_MINUTE=30
+RATE_LIMIT_REPAIR_PER_MINUTE=10
 RATE_LIMIT_AUTH_PER_MINUTE=10
 METRICS_ENABLED=true
 SCAN_SLOW_LOG_SECONDS=10
@@ -171,9 +177,9 @@ Common mistakes:
 - `AUTH_API_BASE_URL` is server-side. In Docker it should be `http://backend:8000`.
 - `NEXT_PUBLIC_API_BASE_URL` is browser-facing. In local Docker it should be `http://localhost:8000`.
 - Keep `AUTH_SECRET` and `AUTH_JWT_SECRET` stable across restarts or sessions will break.
-- Set a real `ENCRYPTION_KEY` outside local development so stored provider keys are not protected by the development fallback.
-- Keep `PASSWORD_RESET_LOG_LINKS=false` except for local password-reset testing. It prints reset links to backend logs.
-- Set `SCAN_ALLOW_PRIVATE_TARGETS=false` in production; the default (`true`) exists so local demo/test pages on `127.0.0.1` remain scannable.
+- Set a real `ENCRYPTION_KEY` outside local development. Without it, saved AI provider keys are encrypted with a key that is public in this repository, and the API log shows a warning. Create one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+- Set `EMAIL_DELIVERY`. New accounts must confirm their email address, so without this setting nobody can sign up. `log` prints the email in the API window and sends nothing, which is right for your own computer. Real servers use `brevo`. See the [account email guide](docs/guides/account-emails.md).
+- Set `SCAN_ALLOW_PRIVATE_TARGETS=false` in production. On your own computer, private addresses are allowed so that you can scan pages on `127.0.0.1`. On known hosting services, such as Render, they are blocked unless you set `true`.
 - Strict URL validation is not a complete network boundary: redirects and browser subrequests can reach a private address before the final URL check. Apply network egress restrictions and review the [security audit](docs/audits/code-quality-report.md).
 - Run Alembic migrations after pulling schema changes.
 
@@ -301,7 +307,8 @@ Routes are implemented in `backend/app/api/`. See the [code organization guide](
 - `GET /metrics`: Prometheus text metrics (counters/histogram/gauges; 404 when `METRICS_ENABLED=false`)
 - `POST /auth/signup`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`: account/session flow
 - `POST /auth/google`: env-gated Google profile exchange from the trusted Next.js server
-- `POST /auth/forgot-password`, `POST /auth/reset-password`: single-use reset-token scaffold
+- `POST /auth/verify-email`: confirm an email address with the emailed link and the password, and log in
+- `POST /auth/forgot-password`, `POST /auth/reset-password`: email a single-use reset link, and set a new password with it
 - `POST /scan/page`: create a scan or queued crawl; all fields other than `url` are optional and inherit saved Preferences (`mode`, page limits, crawl depth, delays, URL filters, WCAG standard, best practices), while explicit fields override them
 - `GET /scans`, `GET /scans/{scan_id}`: saved scan list/detail for the current user; `GET /scans/{scan_id}?include_issues=false` returns the same shape with an empty `issues` list for lightweight status polling
 - `POST /scans/{scan_id}/cancel`: cancel a queued scan or request that a running scan stop between pages; already-finished scans return 409
@@ -323,7 +330,7 @@ SQLAlchemy models live in `backend/app/models/`.
 - `AppPreferences` in `backend/app/models/preferences.py`
 - `RepairSuggestion` in `backend/app/models/repair_suggestion.py`
 
-Migrations live in `backend/alembic/versions/`. The current working tree has head `9848b576f076` for MCP account links and rate limits; a revision file does not establish that a database has applied it. Review the [migration guide](docs/architecture/database-migrations.md) and confirm the target database before applying migrations:
+Migrations live in `backend/alembic/versions/`. The current working tree has head `9848b576f077` for confirmed email addresses; a revision file does not establish that a database has applied it. Review the [migration guide](docs/architecture/database-migrations.md) and confirm the target database before applying migrations:
 
 ```powershell
 cd "D:\Lithan\UOR\Final Year Project\web-accessibility-assistant\backend"
@@ -388,7 +395,7 @@ The wins come from worker-level browser reuse, tuned render waits, a screenshot 
 
 - Worker scans: `SCAN_EXECUTION_MODE`, `backend/app/scan_worker.py`, and queue fields in `ScanRun` must agree.
 - Auth split: Auth.js manages browser sessions, but FastAPI validates backend bearer tokens and persisted `UserSession` rows.
-- Password reset: email delivery is not implemented; local reset-link logging is guarded by `PASSWORD_RESET_LOG_LINKS`.
+- Account emails: sign-up, confirmation and password reset stop working when `EMAIL_DELIVERY` or the Brevo settings are wrong. The API says so in its log at start.
 - Screenshots: Cloudinary is preferred in production so PostgreSQL does not store large inline data URLs.
 - Crawl memory: repeat multi-page scans may skip previously scanned internal URLs; reports must show scanned and skipped pages clearly.
 - AI suggestions: provider keys are encrypted before persistence and must never be exposed in API responses.
@@ -398,7 +405,7 @@ The wins come from worker-level browser reuse, tuned render waits, a screenshot 
 - Performance and observability limits: rate-limit buckets, metrics and phase timings are **per process/worker**; a multi-instance deployment needs a shared limiter/metrics store and should scrape each process.
 - Database sizing: `replicas × (DB_POOL_SIZE + DB_MAX_OVERFLOW)` must stay below the managed PostgreSQL connection limit.
 - URL validation: `backend/app/utils/url_utils.py` now rejects non-http(s), embedded credentials and overlong URLs and can block private/reserved targets via `SCAN_ALLOW_PRIVATE_TARGETS=false` (recommended production setting); DNS rebinding remains a residual risk.
-- Screenshot limits: Each image is cropped to at most 800 × 450 pixels. `SCAN_MAX_SCREENSHOTS` bounds captures per page (default 10), so very noisy pages intentionally have fewer images than issues.
+- Screenshots: each image shows only the element of the issue (at most 1200 × 800 pixels). `SCAN_MAX_SCREENSHOTS` limits the images per page (default 20). Hidden elements and issues about the whole page have no image.
 
 ## Current Gaps
 

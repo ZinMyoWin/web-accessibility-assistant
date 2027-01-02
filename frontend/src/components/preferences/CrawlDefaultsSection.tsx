@@ -1,7 +1,7 @@
 "use client"
 
-import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
+import { NumberField } from "@/components/preferences/NumberField"
 import { SectionCard, FieldRow } from "@/components/preferences/SectionCard"
 import { cn } from "@/lib/utils"
 import type { AppPreferences } from "@/lib/contexts/PreferencesContext"
@@ -35,7 +35,8 @@ const scanModes = [
   {
     value: "sitemap",
     label: "Sitemap",
-    desc: "Parse sitemap.xml",
+    desc: "Coming soon",
+    comingSoon: true,
     icon: (
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="size-3.5">
         <circle cx="8" cy="8" r="2.5" /><path d="M8 2v3M8 11v3M3 8H2M14 8h-1M5.5 5.5l-1-1M11.5 10.5l1 1M10.5 5.5l1-1M5.5 10.5l-1 1" strokeLinecap="round" />
@@ -82,13 +83,15 @@ export function CrawlDefaultsSection({ draft, updateDraft }: CrawlDefaultsSectio
           {scanModes.map((mode) => (
             <button
               key={mode.value}
+              disabled={mode.comingSoon}
               aria-pressed={draft.default_scan_mode === mode.value}
               onClick={() => updateDraft({ default_scan_mode: mode.value })}
               className={cn(
                 "flex flex-1 flex-col items-center gap-1 rounded-[10px] border p-3 text-center transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                 draft.default_scan_mode === mode.value
                   ? "border-primary bg-secondary ring-2 ring-primary/10"
-                  : "border-input bg-muted hover:border-primary/50"
+                  : "border-input bg-muted hover:border-primary/50",
+                mode.comingSoon && "cursor-not-allowed opacity-60 hover:border-input"
               )}
             >
               <div className={cn(
@@ -106,49 +109,42 @@ export function CrawlDefaultsSection({ draft, updateDraft }: CrawlDefaultsSectio
 
       {/* Number fields grid */}
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-        <FieldRow label="Default page limit" htmlFor="preference-default_page_limit" hint="Max pages crawled per dashboard scan (1-5)">
-          <Input
-            type="number"
-            id="preference-default_page_limit"
-            value={draft.default_page_limit}
-            min={1} max={5}
-            className="h-11 bg-background text-sm"
-            onChange={(e) => updateDraft({ default_page_limit: Math.min(Number(e.target.value), 5) })}
-          />
-        </FieldRow>
-        <FieldRow label="Crawl depth" htmlFor="preference-crawl_depth" hint="Link depth from starting URL (1–10)">
-          <Input
-            type="number"
-            id="preference-crawl_depth"
-            value={draft.crawl_depth}
-            min={1} max={10}
-            className="h-11 bg-background text-sm"
-            onChange={(e) => updateDraft({ crawl_depth: Number(e.target.value) })}
-          />
-        </FieldRow>
-      </div>
-
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-        <FieldRow label="Request delay (ms)" htmlFor="preference-request_delay_ms" hint="Pause between page requests">
-          <Input
-            type="number"
-            id="preference-request_delay_ms"
-            value={draft.request_delay_ms}
-            min={0} max={5000}
-            className="h-11 bg-background text-sm"
-            onChange={(e) => updateDraft({ request_delay_ms: Number(e.target.value) })}
-          />
-        </FieldRow>
-        <FieldRow label="Page timeout (ms)" htmlFor="preference-page_timeout_ms" hint="Playwright navigation timeout">
-          <Input
-            type="number"
-            id="preference-page_timeout_ms"
-            value={draft.page_timeout_ms}
-            min={1000} max={60000}
-            className="h-11 bg-background text-sm"
-            onChange={(e) => updateDraft({ page_timeout_ms: Number(e.target.value) })}
-          />
-        </FieldRow>
+        <NumberField
+          id="preference-default_page_limit"
+          label="Default page limit"
+          hint="Max pages crawled per dashboard scan (1–5)"
+          value={draft.default_page_limit}
+          min={1}
+          max={5}
+          onChange={(value) => updateDraft({ default_page_limit: value })}
+        />
+        <NumberField
+          id="preference-crawl_depth"
+          label="Crawl depth"
+          hint="Link depth from starting URL (1–10)"
+          value={draft.crawl_depth}
+          min={1}
+          max={10}
+          onChange={(value) => updateDraft({ crawl_depth: value })}
+        />
+        <NumberField
+          id="preference-request_delay_ms"
+          label="Request delay (ms)"
+          hint="Shortest pause between two page requests (0–5000)"
+          value={draft.request_delay_ms}
+          min={0}
+          max={5000}
+          onChange={(value) => updateDraft({ request_delay_ms: value })}
+        />
+        <NumberField
+          id="preference-page_timeout_ms"
+          label="Page timeout (ms)"
+          hint="How long to wait for a page to answer (1000–60000)"
+          value={draft.page_timeout_ms}
+          min={1000}
+          max={60000}
+          onChange={(value) => updateDraft({ page_timeout_ms: value })}
+        />
       </div>
 
       {/* Ignored URL patterns */}

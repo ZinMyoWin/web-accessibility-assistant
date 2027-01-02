@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
+import { Button } from "@/components/ui/button"
 import { PreferencesNav } from "@/components/preferences/PreferencesNav"
 import { AiProviderSection } from "@/components/preferences/AiProviderSection"
 import { CrawlDefaultsSection } from "@/components/preferences/CrawlDefaultsSection"
@@ -10,16 +11,20 @@ import { AppearanceSection } from "@/components/preferences/AppearanceSection"
 import { DangerZoneSection } from "@/components/preferences/DangerZoneSection"
 import { SaveBar } from "@/components/preferences/SaveBar"
 import { Auth0LinkSection } from "@/components/preferences/Auth0LinkSection"
+import { ApiError } from "@/lib/api-error"
 import { usePreferences, type AppPreferences } from "@/lib/contexts/PreferencesContext"
 
 export default function PreferencesPage() {
-  const { preferences, isLoading, updatePreferences, clearScanHistory, resetPreferences } = usePreferences()
+  const { preferences, isLoading, error, reloadPreferences, updatePreferences, clearScanHistory, resetPreferences } = usePreferences()
   const [activeSection, setActiveSection] = useState("sec-ai")
   const [dirty, setDirty] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const [draft, setDraft] = useState<AppPreferences | null>(null)
+  const [saving, setSaving] = useState(false)
+  // The server's answer to "Save" does not know these later changes.
+  const changesWhileSaving = useRef<Partial<AppPreferences>>({})
 
   // Initialize draft when preferences load or change
   useEffect(() => {
@@ -30,6 +35,7 @@ export default function PreferencesPage() {
 
   const updateDraft = useCallback((update: Partial<AppPreferences>) => {
     setDraft((prev) => prev ? { ...prev, ...update } : null)
+    Object.assign(changesWhileSaving.current, update)
     setDirty(true)
   }, [])
 
@@ -46,18 +52,38 @@ export default function PreferencesPage() {
 
   async function handleSave() {
     if (!draft) return
+    changesWhileSaving.current = {}
+    setSaving(true)
     try {
-      await updatePreferences(draft)
-      setDirty(false)
+      const saved = await updatePreferences(draft)
+      const laterChanges = changesWhileSaving.current
+      setDraft({ ...saved, ...laterChanges })
+      setDirty(Object.keys(laterChanges).length > 0)
       showToast("Preferences saved")
-    } catch {
-      showToast("Failed to save preferences")
+    } catch (error) {
+      // Status 422: the server does not accept a value, and its message says which one.
+      const isWrongValue = error instanceof ApiError && error.status === 422
+      showToast(isWrongValue ? error.message : "Failed to save preferences")
+    } finally {
+      setSaving(false)
     }
   }
 
   function handleDiscard() {
     setDraft(preferences)
     setDirty(false)
+  }
+
+  // Showing the default values here would let "Save" replace the real settings.
+  if (error && !isLoading) {
+    return (
+      <div className="flex min-h-[360px] flex-col items-center justify-center gap-4 px-4 text-center">
+        <p role="alert" className="text-sm text-foreground">
+          Your preferences could not be loaded. The server may be starting up. Nothing was changed.
+        </p>
+        <Button variant="outline" onClick={reloadPreferences}>Try again</Button>
+      </div>
+    )
   }
 
   if (isLoading || !draft) {
@@ -96,7 +122,7 @@ export default function PreferencesPage() {
             />
           </div>
 
-          <SaveBar dirty={dirty} onSave={handleSave} onDiscard={handleDiscard} />
+          <SaveBar dirty={dirty} saving={saving} onSave={handleSave} onDiscard={handleDiscard} />
         </div>
       </div>
 

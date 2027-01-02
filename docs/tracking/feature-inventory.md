@@ -38,7 +38,7 @@ AccessAudit scans a webpage, detects accessibility (WCAG) problems with a mix of
 | Single-page scan API | Implemented | `backend/app/main.py` `POST /scan/page` | Validates URL, renders, scans, persists, returns full result; all crawl/WCAG fields optional and inherited from saved preferences |
 | Custom accessibility checks (6 rules) | Implemented | `backend/app/services/page_scanner.py` | `document-title`, `html-lang`, `image-alt`, `link-name`, `duplicate-id`, `heading-order`; each carries line/column, DOM path, text preview, source hint |
 | axe-core analysis | Implemented | `backend/app/services/axe_scanner.py` | axe-core 4.10.2 loaded from cdnjs at scan time; tags driven by the user's WCAG preference; falls back to custom-only when axe cannot load |
-| WCAG-standard-driven rule selection | Implemented | `axe_scanner.py` `build_axe_tag_values`, `scan_options_resolver.py` | Default `wcag21aa` → `wcag2a, wcag2aa, wcag21a, wcag21aa, best-practice`; 2.2 adds 2.2 tags; AAA adds AAA; A-only drops AA; `best-practice` opt-out |
+| WCAG-standard-driven rule selection | Implemented | `axe_scanner.py` `build_axe_tag_values`, `scan_options_resolver.py` | Default `wcag21aa` → `wcag2a, wcag2aa, wcag21a, wcag21aa, best-practice`; 2.2 adds the 2.1 and 2.2 tags; AAA adds AAA; A-only drops AA; `best-practice` opt-out |
 | JavaScript-rendered DOM analysis | Implemented | `page_scanner.py` (`BrowserSession`, `_scan_rendered_page`) | Playwright navigates and waits for rendered content; one shared Chromium per scan job, fresh context per page |
 | Raw-HTML fallback | Implemented | `page_scanner.py` (`urlopen` path, script-stripped Playwright fallback) | Used when rendering fails or is unavailable |
 | Custom/axe deduplication | Implemented | `axe_scanner.py` (`merge_issues`) | Overlapping rules keep the custom issue (line/column) and absorb axe WCAG tags; `source` becomes `both` |
@@ -74,7 +74,8 @@ AccessAudit scans a webpage, detects accessibility (WCAG) problems with a mix of
 | JWT access tokens | Implemented | `auth_service.py` | HS256, 7-day TTL, `jti` claim |
 | Server-side session revocation | Implemented | `models/auth.py`, `auth_repository.py` | SHA-256 of `jti` stored; logout revokes; auth requires a live session row |
 | Google sign-in | Implemented | `main.py` `POST /auth/google`, `frontend/src/lib/auth-options.ts`, `components/auth/GoogleButton.tsx` | Env-gated; server-to-server token exchange guarded by `X-OAuth-Proxy-Secret`; returns 503 when unconfigured |
-| Password reset (forgot/reset) | Implemented (no email delivery) | `main.py` `/auth/forgot-password`, `/auth/reset-password`, migration `f071` | Hashed reset tokens with TTL; reset link is logged locally when `PASSWORD_RESET_LOG_LINKS=true` |
+| Email confirmation | Implemented | `api/auth.py` `/auth/verify-email`, `email_service.py`, migration `f077` | Needs the emailed link and the password; links work for 24 h; old accounts confirm at their next login |
+| Password reset (forgot/reset) | Implemented | `api/auth.py` `/auth/forgot-password`, `/auth/reset-password`, migration `f071` | Hashed reset tokens, 1 h; emailed through Brevo, or printed with `EMAIL_DELIVERY=log` |
 | Auth.js credentials session | Implemented | `frontend/src/lib/auth-options.ts`, `lib/contexts/AuthContext.tsx` | Remember-me controls 12 h vs 7 days; bearer token forwarded to the backend API |
 | Route protection | Implemented | `frontend/src/middleware.ts`, `DashboardShell.tsx` | Middleware guard + client-side fallback redirect to `/login` |
 | Per-user data scoping | Implemented | repositories | Scans, issues, preferences, suggestions scoped by `user_id`; cross-user access returns 404 |
@@ -114,7 +115,7 @@ AccessAudit scans a webpage, detects accessibility (WCAG) problems with a mix of
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Preferences API + UI | Implemented | `main.py` `/preferences`, `components/preferences/*` | Draft/save/discard flow, section nav, reset |
-| Encrypted API keys | Implemented | `utils/encryption.py`, `preferences_repository.py` | Fernet at rest; only `has_api_key` returned; deterministic fallback key when `ENCRYPTION_KEY` unset |
+| Encrypted API keys | Implemented | `utils/encryption.py`, `preferences_repository.py` | Fernet at rest; only `has_api_key` returned; a public development key with a log warning when `ENCRYPTION_KEY` is unset |
 | AI provider/model defaults | Implemented | `AiProviderSection.tsx`, `repair_suggestion_service.py` | OpenAI/DeepSeek model lists |
 | Crawl defaults in scans | Implemented | `services/scan_options_resolver.py` | Mode, page limit, depth, delay, timeout, ignored patterns, scope/robots/crawl-memory flags now applied to scans |
 | WCAG standard selection | Implemented | `WcagStandardSection.tsx`, `axe_scanner.py` | Version/level preference maps to axe tags; default `wcag21aa` |
@@ -151,7 +152,7 @@ AccessAudit scans a webpage, detects accessibility (WCAG) problems with a mix of
 | Frontend production build gate in CI | Implemented | `.github/workflows/quality-gate.yml` (`frontend-build`) | `npm run build` gated on every push/PR |
 | Browser E2E suite | Implemented | `frontend/e2e/*.spec.ts`, `frontend/playwright.config.ts` | 8 Playwright tests across 5 specs, backend mocked via `page.route()`, runs against a production build; no DB/backend needed. Port is configurable (`E2E_PORT`) so local runs cannot silently reuse a foreign server on port 3000 |
 | Worker browser reuse | Implemented | `backend/app/scan_worker.py` (`WorkerBrowserManager`) | One Playwright/Chromium per worker process, reused across jobs (crash/disconnect recovery, recycle every `SCAN_BROWSER_MAX_JOBS`); `SCAN_BROWSER_REUSE_ENABLED=false` restores per-scan lifecycle |
-| Scanner performance tuning | Implemented | `backend/app/services/page_scanner.py` | Render waits configurable (`SCAN_RENDER_IDLE_TIMEOUT_MS`, `SCAN_RENDER_SETTLE_MS`), screenshot cap (`SCAN_MAX_SCREENSHOTS`), multi-page time budget (`SCAN_MAX_SECONDS`), phase timings in responses + structured worker log |
+| Scanner performance tuning | Implemented | `backend/app/services/page_scanner.py` | Continues when a page is quiet (`SCAN_RENDER_QUIET_MS`, limit `SCAN_RENDER_IDLE_TIMEOUT_MS`), loads the next page early (`SCAN_PAGE_CONCURRENCY`), screenshot cap (`SCAN_MAX_SCREENSHOTS`), multi-page time budget (`SCAN_MAX_SECONDS`), phase timings in responses + structured worker log |
 | Vendored axe-core | Implemented | `backend/app/assets/axe.min.js` | Pinned 4.10.2 (MPL-2.0, SHA-256 recorded), loaded from disk with CDN fallback only; warmed at worker start |
 | DB indexes (migration f075) | Implemented | `backend/alembic/versions/9848b576f075_*` | `(user_id, started_at)`, `(status, started_at)`, `(status, heartbeat_at)`, `(scan_run_id, position)` |
 | Query/persistence optimisation | Implemented | `backend/app/repositories/scan_repository.py` | Crawl-memory lookup loads only URL columns (20,200 → 0 ORM rows); history list N+1 removed (45 → 3 SQL); incremental issue appends replace delete+reinsert (2,500 → 500 row writes) with retry cleanup |
@@ -178,13 +179,13 @@ AccessAudit scans a webpage, detects accessibility (WCAG) problems with a mix of
 | Gap | Type | Impact |
 |---|---|---|
 | Theme, density, high-contrast stored but unused | Scaffold | Preferences UI promises behavior that does not happen |
-| Email notification fields and reset email delivery | Scaffold | No transport (password reset logs links locally) |
+| Email notification fields | Scaffold | Account emails are sent, scan notifications are not |
 | Single-scan delete, mark-resolved, per-issue auto-fix | Planned | Data-management and remediation depth |
 | Conversational remediation assistant | Planned | Explicit roadmap item |
 | Coverage reporting/thresholds and lint gate | Planned | Quality tooling depth |
 | Hosted deployment verification evidence | Planned | Deployment documented but not evidenced |
 | Severity model collapses 4 levels to 3 | Design mismatch | Design tokens expose critical/serious/moderate/minor; storage does not |
-| Private-target scanning allowed by default (`SCAN_ALLOW_PRIVATE_TARGETS=true`) | Security | Needed for local demo/benchmark fixtures; production must set `false`. Residual DNS-rebinding risk; network egress policy recommended |
+| Private-target scanning allowed by default on a local computer (`SCAN_ALLOW_PRIVATE_TARGETS`) | Security | Needed for local demo/benchmark fixtures; production must set `false`. Residual DNS-rebinding risk; network egress policy recommended |
 | Hardcoded secret fallbacks (`AUTH_JWT_SECRET`, Fernet key) | Security | Unsafe defaults if env vars are missing (fail-fast is a documented follow-up) |
 | Rate limiting is per-process | Scalability | Multi-instance deployments need a shared store (Redis) or edge/WAF limits |
 | Intra-crawl parallelism and reduced network-idle observation | Performance follow-up | Remaining floor ≈508 ms/page idle wait + ~150 ms axe; parallelism deferred (CPU-contention risk on small workers) — see `scan-performance-analysis.md` §14 |
@@ -209,12 +210,13 @@ AccessAudit scans a webpage, detects accessibility (WCAG) problems with a mix of
 | GET | `/test/page-bad` | — | Deterministic broken demo page |
 | GET | `/test/page-js-rendered` | — | JS-injected violations demo |
 | POST | `/scan/page` | Bearer | Run single/multi-page scan (fields optional; preference fallback) |
-| POST | `/auth/signup` | — | Create account + session |
+| POST | `/auth/signup` | — | Create an unconfirmed account and email a link |
+| POST | `/auth/verify-email` | — | Confirm the address with link + password, create session |
 | POST | `/auth/login` | — | Credentials login |
 | GET | `/auth/me` | Bearer | Current user |
 | POST | `/auth/logout` | Bearer | Revoke session |
 | POST | `/auth/google` | Proxy secret | Exchange Google profile for backend session |
-| POST | `/auth/forgot-password` | — | Issue reset token/link |
+| POST | `/auth/forgot-password` | — | Email a reset link |
 | POST | `/auth/reset-password` | — | Consume reset token |
 | GET | `/scans` | Bearer | Paginated scan history (status/mode/text filters) |
 | GET | `/scans/{scan_id}` | Bearer | Scan detail with issues; `include_issues=false` returns status/summary only (lightweight polling) |
@@ -232,7 +234,7 @@ AccessAudit scans a webpage, detects accessibility (WCAG) problems with a mix of
 
 ## Appendix B — Frontend page routes
 
-`/`, `/about`, `/login`, `/register`, `/forgot-password`, `/reset-password`, `/signup` (legacy), `/dashboard`, `/issues`, `/scan-history`, `/reports`, `/preferences`, plus `/api/auth/[...nextauth]`.
+`/`, `/about`, `/login`, `/register`, `/forgot-password`, `/reset-password`, `/signup` (legacy), `/dashboard`, `/issues`, `/scan-history`, `/reports`, `/preferences`, plus `/api/auth/[...nextauth]` and `/api/account/[action]`.
 
 ## Appendix C — Database tables (7)
 

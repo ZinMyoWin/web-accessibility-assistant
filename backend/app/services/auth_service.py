@@ -4,17 +4,24 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 
+logger = logging.getLogger(__name__)
+
+# Public, because it is in the source code. Only for local development.
+_DEVELOPMENT_JWT_SECRET = "accessaudit-local-development-secret"
+
 PASSWORD_ALGORITHM = "pbkdf2_sha256"
 PASSWORD_ITERATIONS = 260_000
 JWT_ALGORITHM = "HS256"
 JWT_TTL_DAYS = 7
 PASSWORD_RESET_TTL_HOURS = 1
+EMAIL_VERIFICATION_TTL_HOURS = 24
 
 
 def hash_password(password: str) -> str:
@@ -52,8 +59,17 @@ def generate_reset_token() -> tuple[str, str, datetime]:
     Returns the raw token (emailed to the user), its sha256 hash (persisted),
     and the expiry timestamp.
     """
+    return _generate_link_token(PASSWORD_RESET_TTL_HOURS)
+
+
+def generate_email_verification_token() -> tuple[str, str, datetime]:
+    """Create a token for the "confirm your email" link, in the same form."""
+    return _generate_link_token(EMAIL_VERIFICATION_TTL_HOURS)
+
+
+def _generate_link_token(ttl_hours: int) -> tuple[str, str, datetime]:
     raw_token = secrets.token_urlsafe(32)
-    expires_at = datetime.now(UTC) + timedelta(hours=PASSWORD_RESET_TTL_HOURS)
+    expires_at = datetime.now(UTC) + timedelta(hours=ttl_hours)
     return raw_token, hash_session_token(raw_token), expires_at
 
 
@@ -130,7 +146,16 @@ def _sign(value: str) -> str:
 
 
 def _get_jwt_secret() -> str:
-    return os.getenv("AUTH_JWT_SECRET", "accessaudit-local-development-secret")
+    return os.getenv("AUTH_JWT_SECRET", _DEVELOPMENT_JWT_SECRET)
+
+
+def warn_about_missing_jwt_secret() -> None:
+    """Say it on start-up: without a secret, anybody can create a login token."""
+    if _get_jwt_secret() == _DEVELOPMENT_JWT_SECRET:
+        logger.warning(
+            "AUTH_JWT_SECRET is not set, so login tokens are signed with a public "
+            "development secret. Set AUTH_JWT_SECRET on every real server."
+        )
 
 
 def _b64encode(value: bytes) -> str:

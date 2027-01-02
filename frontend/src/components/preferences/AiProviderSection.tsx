@@ -14,19 +14,17 @@ import { SectionCard, FieldRow } from "@/components/preferences/SectionCard"
 import { cn } from "@/lib/utils"
 import type { AppPreferences } from "@/lib/contexts/PreferencesContext"
 
-const providers = ["openai", "deepseek", "anthropic"] as const
+const providers = ["openai", "deepseek"] as const
 type Provider = (typeof providers)[number]
 
 const providerLabels: Record<Provider, string> = {
   openai: "OpenAI",
   deepseek: "DeepSeek",
-  anthropic: "Anthropic",
 }
 
 const providerModels: Record<Provider, string[]> = {
   openai: ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"],
   deepseek: ["deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"],
-  anthropic: ["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"],
 }
 
 interface AiProviderSectionProps {
@@ -35,9 +33,12 @@ interface AiProviderSectionProps {
 }
 
 export function AiProviderSection({ draft, updateDraft }: AiProviderSectionProps) {
-  const activeProvider = (draft.ai_provider as Provider) || "openai"
-
-  const connectedProvider = draft.active_suggestion_provider as Provider
+  // The server uses active_suggestion_provider, so that is the one to show.
+  const savedProvider = draft.active_suggestion_provider || draft.ai_provider
+  const activeProvider = providers.find((provider) => provider === savedProvider)
+  // "Clear" removes the saved key only when the user saves, but show it at once.
+  const keepsSavedKey = Boolean(draft.has_api_key) && !draft.clear_api_key
+  const hasKey = keepsSavedKey || Boolean(draft.api_key)
 
   return (
     <SectionCard
@@ -57,7 +58,11 @@ export function AiProviderSection({ draft, updateDraft }: AiProviderSectionProps
             key={p}
             aria-pressed={activeProvider === p}
             onClick={() => {
-              updateDraft({ ai_provider: p, ai_model: providerModels[p][0] })
+              updateDraft({
+                ai_provider: p,
+                active_suggestion_provider: p,
+                ai_model: providerModels[p][0],
+              })
             }}
             className={cn(
               "flex items-center gap-2 rounded-[10px] border px-3 py-2 text-sm font-medium transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
@@ -68,25 +73,34 @@ export function AiProviderSection({ draft, updateDraft }: AiProviderSectionProps
           >
             <span className={cn("size-[7px] rounded-full", activeProvider === p ? "bg-primary" : "bg-input")} />
             {providerLabels[p]}
-            {connectedProvider === p && (
+            {activeProvider === p && keepsSavedKey && (
               <span className="rounded-full bg-secondary px-1.5 py-px text-sm font-medium text-accent-foreground">
                 Connected
               </span>
             )}
           </button>
         ))}
+        <button
+          disabled
+          className="flex cursor-not-allowed items-center gap-2 rounded-[10px] border border-input bg-muted px-3 py-2 text-sm font-medium text-muted-foreground opacity-60"
+        >
+          Anthropic (coming soon)
+        </button>
       </div>
+      {!activeProvider && (
+        <p className="text-sm text-foreground">Choose a provider to create repair suggestions.</p>
+      )}
 
       {providers.map((p) =>
         activeProvider !== p ? null : (
           <div key={p} className="flex flex-col gap-4">
-            <FieldRow label="API Key" htmlFor="preference-api-key">
+            <FieldRow label="API Key" htmlFor="preference-api-key" hint="One key is stored. Enter a new key when you change the provider.">
               <div className="relative flex items-center">
                 <Input
                   id="preference-api-key"
                   type="password"
                   value={draft.api_key ?? ""}
-                  placeholder={draft.has_api_key ? "API key stored. Enter a new key to replace." : "Enter API key"}
+                  placeholder={keepsSavedKey ? "API key stored. Enter a new key to replace." : "Enter API key"}
                   className="h-11 pr-20 text-sm"
                   onChange={(e) =>
                     updateDraft({ api_key: e.target.value, clear_api_key: false })
@@ -105,17 +119,17 @@ export function AiProviderSection({ draft, updateDraft }: AiProviderSectionProps
               </div>
               <div className={cn(
                 "flex items-center gap-2 rounded-[10px] px-3 py-2.5 text-xs",
-                draft.has_api_key || draft.api_key
+                hasKey
                   ? "bg-secondary text-accent-foreground"
                   : "bg-muted text-muted-foreground"
               )}>
-                <span className={cn("size-[7px] rounded-full", draft.has_api_key || draft.api_key ? "bg-primary" : "bg-muted-foreground")} />
-                {draft.has_api_key || draft.api_key ? "Configured" : "Not configured"}
+                <span className={cn("size-[7px] rounded-full", hasKey ? "bg-primary" : "bg-muted-foreground")} />
+                {hasKey ? "Configured" : "Not configured"}
               </div>
             </FieldRow>
 
             <FieldRow label="Model" htmlFor="preference-model" hint="Used for repair suggestion generation and natural language explanations.">
-              <Select value={draft.ai_model} onValueChange={(val) => updateDraft({ ai_model: val })}>
+              <Select value={providerModels[p].includes(draft.ai_model) ? draft.ai_model : providerModels[p][0]} onValueChange={(val) => updateDraft({ ai_model: val })}>
                 <SelectTrigger id="preference-model" className="h-11 border-input bg-background text-sm">
                   <SelectValue />
                 </SelectTrigger>
@@ -132,24 +146,11 @@ export function AiProviderSection({ draft, updateDraft }: AiProviderSectionProps
 
       <div className="h-px bg-border" />
 
-      <FieldRow label="Active provider for suggestions" htmlFor="active-suggestion-provider" hint="Which provider is used when generating repair suggestions">
-        <Select value={draft.active_suggestion_provider} onValueChange={(val) => updateDraft({ active_suggestion_provider: val })}>
-          <SelectTrigger id="active-suggestion-provider" className="h-11 w-full border-input bg-background text-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {providers.map((p) => (
-              <SelectItem key={p} value={p}>{providerLabels[p]}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </FieldRow>
-
-      <FieldRow label="Generate suggestions automatically" hint="Run AI suggestions immediately after each scan completes" horizontal>
+      <FieldRow label="Generate suggestions automatically" hint="Coming soon. For now, create suggestions from a report." horizontal>
         <Switch
           aria-label="Generate suggestions automatically"
-          checked={draft.auto_generate_suggestions}
-          onCheckedChange={(val) => updateDraft({ auto_generate_suggestions: val })}
+          checked={false}
+          disabled
         />
       </FieldRow>
     </SectionCard>

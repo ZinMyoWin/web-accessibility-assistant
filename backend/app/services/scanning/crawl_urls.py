@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from fnmatch import fnmatch
 from urllib.parse import urldefrag, urljoin, urlparse
-from urllib.request import urlopen
 from urllib.robotparser import RobotFileParser
 
-from app.utils.url_utils import validate_public_http_url
+from app.utils.url_utils import MAX_URL_LENGTH, open_scan_url, validate_public_http_url
 from app.services.scanning.types import (
     ParsedPageData,
     ScanOptions,
 )
+
+
+_MAX_ROBOTS_BYTES = 512 * 1024
 
 
 SKIPPED_CRAWL_EXTENSIONS = {
@@ -53,13 +55,14 @@ def _build_next_page_queue(
 ) -> tuple[list[tuple[str, int]], int]:
     queued: list[tuple[str, int]] = []
     skipped_before = len(skipped_urls)
+    seen_urls: set[str] = set()
+    allowed_hosts: dict[str, bool] = {}
 
     for link in page_data.links:
         normalized = _normalize_discovered_url(base_url, link.get("href", ""))
-        if not normalized:
+        if not normalized or normalized in visited_urls or normalized in seen_urls:
             continue
-        if normalized in visited_urls:
-            continue
+        seen_urls.add(normalized)
         if _matches_ignored_pattern(normalized, options.ignored_url_patterns):
             continue
         if options.stay_within_domain and root_host and not _is_same_host(normalized, root_host):
@@ -71,6 +74,12 @@ def _build_next_page_queue(
             and normalized in options.previously_scanned_urls
         ):
             skipped_urls.add(normalized)
+            continue
+        # This can need a DNS lookup, so it runs last and once per server.
+        host = urlparse(normalized).netloc
+        if host not in allowed_hosts:
+            allowed_hosts[host] = _is_allowed_target(normalized)
+        if not allowed_hosts[host]:
             continue
         queued.append((normalized, next_depth))
 
@@ -84,20 +93,29 @@ def _normalize_discovered_url(base_url: str, href: str) -> str | None:
     if trimmed_href.startswith(("mailto:", "tel:", "javascript:")):
         return None
 
-    absolute_url = urljoin(base_url, trimmed_href)
+    try:
+        absolute_url = urljoin(base_url, trimmed_href)
+        parsed = urlparse(absolute_url)
+        if not parsed.hostname or parsed.username or parsed.password:
+            return None
+    except ValueError:
+        return None  # Not a real address, for example "http://[broken".
     absolute_url, _ = urldefrag(absolute_url)
     if not absolute_url.startswith(("http://", "https://")):
         return None
 
-    if _has_skipped_crawl_extension(absolute_url):
-        return None
-
-    try:
-        validate_public_http_url(absolute_url)
-    except ValueError:
+    if len(absolute_url) > MAX_URL_LENGTH or _has_skipped_crawl_extension(absolute_url):
         return None
 
     return _normalize_url(absolute_url)
+
+
+def _is_allowed_target(url: str) -> bool:
+    try:
+        validate_public_http_url(url)
+    except ValueError:
+        return False
+    return True
 
 
 def _normalize_url(url: str) -> str:
@@ -156,8 +174,8 @@ def _is_allowed_by_robots(
         parser = RobotFileParser()
         parser.set_url(robots_url)
         try:
-            with urlopen(robots_url, timeout=3) as response:
-                lines = response.read().decode("utf-8", errors="replace").splitlines()
+            with open_scan_url(robots_url, timeout=3) as response:
+                lines = response.read(_MAX_ROBOTS_BYTES).decode("utf-8", errors="replace").splitlines()
             parser.parse(lines)
             robots_cache[origin] = parser
         except Exception:

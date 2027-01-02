@@ -1,5 +1,7 @@
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.input_rules import StorableText
+
 
 class UserResponse(BaseModel):
     id: str
@@ -14,8 +16,8 @@ class AuthResponse(BaseModel):
 
 
 class SignupRequest(BaseModel):
-    name: str = Field(..., min_length=2, max_length=120)
-    email: str = Field(..., min_length=5, max_length=255)
+    name: StorableText = Field(..., min_length=2, max_length=120)
+    email: StorableText = Field(..., min_length=5, max_length=255)
     password: str = Field(..., min_length=8, max_length=128)
 
     @field_validator("email")
@@ -36,7 +38,7 @@ class SignupRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(..., min_length=5, max_length=255)
+    email: StorableText = Field(..., min_length=5, max_length=255)
     password: str = Field(..., min_length=1, max_length=128)
 
     @field_validator("email")
@@ -50,8 +52,8 @@ class GoogleAuthRequest(BaseModel):
     Google OAuth code exchange. The frontend authenticates this server-to-server
     call with the shared OAUTH_PROXY_SECRET (validated in the endpoint)."""
 
-    email: str = Field(..., min_length=5, max_length=255)
-    name: str = Field(..., min_length=1, max_length=120)
+    email: StorableText = Field(..., min_length=5, max_length=255)
+    name: StorableText = Field(..., min_length=1, max_length=120)
     google_sub: str = Field(..., min_length=1, max_length=255)
 
     @field_validator("email")
@@ -70,7 +72,7 @@ class GoogleAuthRequest(BaseModel):
 
 
 class ForgotPasswordRequest(BaseModel):
-    email: str = Field(..., min_length=5, max_length=255)
+    email: StorableText = Field(..., min_length=5, max_length=255)
 
     @field_validator("email")
     @classmethod
@@ -81,6 +83,11 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     token: str = Field(..., min_length=10, max_length=255)
     password: str = Field(..., min_length=8, max_length=128)
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(..., min_length=10, max_length=255)
+    password: str = Field(..., min_length=1, max_length=128)
 
 
 class MessageResponse(BaseModel):

@@ -8,7 +8,7 @@ axe-core.
 
 from __future__ import annotations
 
-from app.services.scanning import browser, screenshots
+from app.services.scanning import browser, screenshots, settings
 
 import hashlib
 import json
@@ -67,6 +67,12 @@ class _FakePage:
     def set_default_timeout(self, timeout) -> None:
         pass
 
+    def on(self, event, handler) -> None:
+        pass
+
+    def evaluate(self, script, arg=None):
+        return True
+
     def goto(self, url, wait_until=None, timeout=None):
         self.url = url
         return _FakeResponse(self._status)
@@ -119,30 +125,22 @@ class _FakeSession:
         self.closed = True
 
 
-class _FakeLocator:
-    def __init__(self) -> None:
-        self.first = self
-
-    def count(self) -> int:
-        return 1
-
-    def scroll_into_view_if_needed(self, timeout=None) -> None:
-        pass
-
-    def bounding_box(self) -> dict[str, float]:
-        return {"x": 10.0, "y": 10.0, "width": 100.0, "height": 50.0}
-
-
 class _ScreenshotPage:
-    def __init__(self) -> None:
-        self.screenshot_calls = 0
-        self.viewport_size = {"width": 1280, "height": 720}
+    """A page where every element is visible, except the ones named as hidden."""
 
-    def locator(self, selector):
-        return _FakeLocator()
+    clip = {"x": 10, "y": 10, "width": 100, "height": 50}
+
+    def __init__(self, hidden: tuple[str, ...] = ()) -> None:
+        self.screenshot_calls = 0
+        self.clips: list[dict[str, int]] = []
+        self.hidden = hidden
+
+    def evaluate(self, script, arg=None):
+        return None if arg[0] in self.hidden else self.clip
 
     def screenshot(self, **kwargs) -> bytes:
         self.screenshot_calls += 1
+        self.clips.append(kwargs["clip"])
         return f"shot-{self.screenshot_calls}".encode()
 
 
@@ -402,16 +400,35 @@ class _FakeManagedSession:
 # ---------------------------------------------------------------------------
 
 
-class _RecordingPage:
-    def __init__(self) -> None:
-        self.load_states: list[tuple[str, int | None]] = []
-        self.timeouts: list[int] = []
+class _WaitingPage:
+    """Moves a fake clock instead of waiting, and records what was asked."""
 
-    def wait_for_load_state(self, state=None, timeout=None) -> None:
-        self.load_states.append((state, timeout))
+    def __init__(self, monkeypatch, quiet_after: float = 0.0) -> None:
+        self.now = 100.0
+        self.started_at = self.now
+        self.quiet_after = quiet_after
+        self.questions: list[list] = []
+        monkeypatch.setattr(browser, "monotonic", lambda: self.now)
+
+    @property
+    def waited(self) -> float:
+        return round(self.now - self.started_at, 3)
+
+    def evaluate(self, script, arg=None):
+        self.questions.append(arg)
+        return self.waited >= self.quiet_after
 
     def wait_for_timeout(self, timeout) -> None:
-        self.timeouts.append(timeout)
+        self.now += timeout / 1000
+
+
+def _request(resource_type: str) -> SimpleNamespace:
+    # SimpleNamespace cannot be stored in a set, real requests can.
+    return type("Request", (), {"resource_type": resource_type})()
+
+
+def _opened(page) -> browser.OpenedPage:
+    return browser.OpenedPage(url="https://example.com", context=None, page=page)
 
 
 @pytest.mark.parametrize(
@@ -430,7 +447,10 @@ class _RecordingPage:
 )
 def test_browser_only_routes_known_advertising_and_analytics_urls(url, blocked):
     patterns = []
-    context = SimpleNamespace(route=lambda pattern, handler: patterns.append(pattern))
+    context = SimpleNamespace(
+        route=lambda pattern, handler: patterns.append(pattern),
+        add_init_script=lambda script: None,
+    )
     fake_browser = SimpleNamespace(new_context=lambda **kwargs: context)
 
     assert browser._new_browser_context(fake_browser) is context
@@ -465,42 +485,81 @@ def test_background_route_keeps_explicit_top_level_audits(
     assert calls == [expected]
 
 
-def test_render_wait_uses_configured_idle_and_settle(monkeypatch):
-    monkeypatch.setenv("SCAN_RENDER_IDLE_TIMEOUT_MS", "1234")
+def test_render_wait_ends_as_soon_as_the_page_is_quiet(monkeypatch):
+    monkeypatch.setenv("SCAN_RENDER_QUIET_MS", "321")
     monkeypatch.setenv("SCAN_RENDER_SETTLE_MS", "56")
-    page = _RecordingPage()
+    page = _WaitingPage(monkeypatch, quiet_after=0.2)
 
-    page_scanner._wait_for_rendered_content(page, 5000)
+    page_scanner._wait_for_rendered_content(_opened(page), 5000)
 
-    assert page.load_states == [("load", 1000), ("networkidle", 1234)]
-    assert page.timeouts == [56]
-
-
-def test_render_wait_clamps_idle_timeout_to_page_timeout(monkeypatch):
-    monkeypatch.setenv("SCAN_RENDER_IDLE_TIMEOUT_MS", "5000")
-    monkeypatch.setenv("SCAN_RENDER_SETTLE_MS", "0")
-    page = _RecordingPage()
-
-    page_scanner._wait_for_rendered_content(page, 1000)
-
-    timeout_by_state = dict(page.load_states)
-    assert timeout_by_state["networkidle"] == 1000
-    assert page.timeouts == []
+    assert page.questions[0] == [321, True]
+    assert page.waited == 0.256
 
 
-def test_render_wait_defaults_keep_a_network_quiet_window(monkeypatch):
-    monkeypatch.delenv("SCAN_RENDER_IDLE_TIMEOUT_MS", raising=False)
-    monkeypatch.delenv("SCAN_RENDER_SETTLE_MS", raising=False)
-    page = _RecordingPage()
+def test_render_wait_continues_while_content_is_being_requested(monkeypatch):
+    page = _WaitingPage(monkeypatch)
+    opened = _opened(page)
+    data, picture = _request("fetch"), _request("image")
+    opened._request_started(data)
+    opened._request_started(picture)
+    original_wait = page.wait_for_timeout
 
-    page_scanner._wait_for_rendered_content(page, 15000)
+    def wait(timeout) -> None:
+        original_wait(timeout)
+        if page.waited >= 0.5:
+            opened._request_ended(data)
 
-    timeout_by_state = dict(page.load_states)
-    assert timeout_by_state["networkidle"] == 1500
-    assert page.timeouts == [100]
-    # networkidle only resolves after ~500ms of network quiet, so SPA content
-    # injected shortly after load (demo page: 150ms) is still captured.
-    assert timeout_by_state["networkidle"] >= 500
+    page.wait_for_timeout = wait
+    page_scanner._wait_for_rendered_content(opened, 5000)
+
+    # The picture never finished, but it cannot add elements to the page.
+    assert 0.5 < page.waited < 0.8
+
+
+def test_render_wait_has_an_upper_limit(monkeypatch):
+    monkeypatch.setenv("SCAN_RENDER_IDLE_TIMEOUT_MS", "1500")
+    page = _WaitingPage(monkeypatch, quiet_after=99)
+
+    page_scanner._wait_for_rendered_content(_opened(page), 15000)
+    assert page.waited == pytest.approx(2.5, abs=0.06)
+    # After a second, a picture that is still loading no longer matters.
+    assert page.questions[0][1] is True and page.questions[-1][1] is False
+
+    page = _WaitingPage(monkeypatch, quiet_after=99)
+    page_scanner._wait_for_rendered_content(_opened(page), 1000)
+    assert page.waited == pytest.approx(2.0, abs=0.06)
+
+
+@pytest.mark.parametrize(
+    ("memory_limit", "configured", "expected"),
+    [
+        (None, None, 2),
+        (512 * 1024**2, None, 1),
+        (2 * 1024**3, None, 2),
+        (512 * 1024**2, "2", 2),
+        (None, "1", 1),
+        (None, "50", 4),
+    ],
+)
+def test_open_page_count_respects_small_servers(monkeypatch, memory_limit, configured, expected):
+    monkeypatch.setattr(settings, "_container_memory_limit", lambda: memory_limit)
+    if configured is None:
+        monkeypatch.delenv("SCAN_PAGE_CONCURRENCY", raising=False)
+    else:
+        monkeypatch.setenv("SCAN_PAGE_CONCURRENCY", configured)
+
+    assert settings.page_concurrency() == expected
+
+
+def test_container_memory_limit_ignores_missing_and_unlimited_files(monkeypatch, tmp_path):
+    limit_file = tmp_path / "memory.max"
+    monkeypatch.setattr(
+        settings, "_CONTAINER_MEMORY_LIMIT_FILES", (str(tmp_path / "missing"), str(limit_file))
+    )
+    limit_file.write_text("max\n")
+    assert settings._container_memory_limit() is None
+    limit_file.write_text("536870912\n")
+    assert settings._container_memory_limit() == 512 * 1024**2
 
 
 def test_rendered_demo_content_detects_injected_violations(monkeypatch):
@@ -531,48 +590,18 @@ def test_rendered_demo_content_detects_injected_violations(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("viewport", "box", "expected_clip"),
-    [
-        (
-            {"width": 1280, "height": 720},
-            None,
-            {"x": 240, "y": 135, "width": 800, "height": 450},
-        ),
-        (
-            {"width": 360, "height": 640},
-            None,
-            {"x": 0, "y": 95, "width": 360, "height": 450},
-        ),
-        (
-            {"width": 1280, "height": 720},
-            {"x": 0, "y": 0, "width": 1280, "height": 2000},
-            {"x": 240, "y": 135, "width": 800, "height": 450},
-        ),
-        (
-            {"width": 1280, "height": 720},
-            {"x": 1200, "y": 660, "width": 40, "height": 30},
-            {"x": 800, "y": 450, "width": 480, "height": 270},
-        ),
-    ],
-)
-def test_screenshot_crops_stay_small_and_inside_the_viewport(
-    monkeypatch, viewport, box, expected_clip
-):
+def test_screenshot_uses_exactly_the_box_of_the_element():
     page = _ScreenshotPage()
-    page.viewport_size = viewport
-    captured = {}
 
-    def screenshot(**kwargs):
-        captured.update(kwargs)
-        return b"image"
+    assert screenshots._capture_screenshot_bytes(page, "main > button") == b"shot-1"
+    assert page.clips == [_ScreenshotPage.clip]
 
-    monkeypatch.setattr(page, "screenshot", screenshot)
-    monkeypatch.setattr(_FakeLocator, "bounding_box", lambda self: box)
 
-    selector = "img" if box is not None else None
-    assert screenshots._capture_screenshot_bytes(page, selector) == b"image"
-    assert captured["clip"] == expected_clip
+def test_missing_or_invisible_element_gets_no_picture():
+    page = _ScreenshotPage(hidden=("main > button",))
+
+    assert screenshots._capture_screenshot_bytes(page, "main > button") is None
+    assert page.screenshot_calls == 0
 
 
 def test_screenshot_cap_limits_unique_captures(monkeypatch):
@@ -589,26 +618,22 @@ def test_screenshot_cap_limits_unique_captures(monkeypatch):
     assert all(issue.screenshot_data_url is None for issue in issues[10:])
 
 
-def test_screenshot_cap_counts_shared_viewport_fallback_once(monkeypatch):
+def test_screenshot_cap_counts_only_pictures_that_were_taken(monkeypatch):
     monkeypatch.setenv("SCAN_MAX_SCREENSHOTS", "2")
     monkeypatch.setattr(screenshots, "_store_screenshot", lambda *_a: "stored")
     issues = [
-        _screenshot_issue("body > img:nth-of-type(1)"),
-        _screenshot_issue("body > img:nth-of-type(2)"),
-        _screenshot_issue(None),
-        _screenshot_issue(None),
+        _screenshot_issue(path)
+        for path in (None, "html", "main > p", "main > img", "main > a", "main > b")
     ]
-    page = _ScreenshotPage()
+    page = _ScreenshotPage(hidden=("main > p",))
 
     screenshots._attach_issue_screenshots(page, issues)
 
-    # The shared viewport fallback counts as one capture, so the third key is
-    # over the cap and both fallback issues stay screenshot-less.
-    assert page.screenshot_calls == 2
-    assert issues[0].screenshot_data_url == "stored"
-    assert issues[1].screenshot_data_url == "stored"
-    assert issues[2].screenshot_data_url is None
-    assert issues[3].screenshot_data_url is None
+    # Issues about the whole page and hidden elements have nothing to show, so
+    # they do not use up the limit.
+    assert [issue.screenshot_data_url for issue in issues] == [
+        None, None, None, "stored", "stored", None,
+    ]
 
 
 def test_screenshot_cap_zero_disables_captures(monkeypatch):
@@ -771,7 +796,7 @@ def test_single_page_scan_records_timings(monkeypatch):
     assert result.timings["session_teardown"] >= 0
 
 
-def test_multi_page_scan_fails_when_time_budget_exceeded(monkeypatch):
+def test_multi_page_scan_keeps_finished_pages_when_time_runs_out(monkeypatch):
     monkeypatch.setenv("SCAN_MAX_SECONDS", "1")
     ticks = iter([0.0, 0.1, 2.0, 3.0, 4.0])
     monkeypatch.setattr(page_scanner, "_monotonic", lambda: next(ticks, 10.0))
@@ -790,18 +815,21 @@ def test_multi_page_scan_fails_when_time_budget_exceeded(monkeypatch):
 
     monkeypatch.setattr(page_scanner, "_scan_one_page", fake_scan_one_page)
 
-    with pytest.raises(ScanError, match="Scan exceeded time budget"):
-        page_scanner.scan_page(
-            "https://example.com",
-            ScanOptions(
-                mode="multi",
-                page_limit=5,
-                crawl_depth=2,
-                request_delay_ms=0,
-            ),
-        )
+    result = page_scanner.scan_page(
+        "https://example.com",
+        ScanOptions(
+            mode="multi",
+            page_limit=5,
+            crawl_depth=2,
+            request_delay_ms=0,
+            respect_robots_txt=False,
+        ),
+    )
 
+    # The finished pages are the result. They used to be thrown away.
     assert scanned_urls == ["https://example.com", "https://example.com/a"]
+    assert result.scanned_page_urls == scanned_urls
+    assert result.pages_scanned == 2
 
 
 def test_worker_logs_structured_scan_timings(caplog):

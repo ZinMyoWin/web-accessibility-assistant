@@ -4,14 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+import logging
 from uuid import UUID
+
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.config import SCAN_EXECUTION_MODE_BACKGROUND, get_scan_execution_mode
 from app.db import get_session_factory
 from app.repositories.scan_repository import (
     complete_running_scan,
     fail_running_scan,
     get_scan_queue_state,
+    get_unfinished_background_scan_ids,
     is_scan_cancel_requested,
     mark_scan_cancelled,
     update_scan_progress,
@@ -24,6 +29,9 @@ from app.services.page_scanner import (
     ScanOptions,
     scan_page,
 )
+
+
+logger = logging.getLogger("app.scan_jobs")
 
 
 def run_multi_page_scan_job(scan_id: UUID, requested_url: str, options: ScanOptions) -> None:
@@ -69,6 +77,29 @@ def run_multi_page_scan_job(scan_id: UUID, requested_url: str, options: ScanOpti
         db.close()
 
 
+def fail_interrupted_scans() -> None:
+    """End the scans that stopped together with the API. Call this when the API starts.
+
+    In ``background`` mode a scan runs inside the API program, so nobody is left
+    to finish it after a restart. In ``worker`` mode the scans run in another
+    program, which has its own clean-up (``recover_stale_running_scans``).
+    """
+    if get_scan_execution_mode() != SCAN_EXECUTION_MODE_BACKGROUND:
+        return
+    try:
+        with get_session_factory()() as db:
+            for scan_id in get_unfinished_background_scan_ids(db):
+                fail_running_scan(
+                    db,
+                    scan_id,
+                    error_message="The server restarted. Please scan again.",
+                    completed_at=datetime.now(UTC),
+                )
+    except SQLAlchemyError:
+        # The API must also start when the database is not ready yet.
+        logger.exception("Could not end the scans that a restart interrupted.")
+
+
 def _build_queue_control(
     db: Session,
     scan_id: UUID,
@@ -87,6 +118,7 @@ def _build_queue_control(
             queued_page_urls=state.queued_page_urls,
             scanned_page_urls=state.scanned_page_urls,
             skipped_page_urls=state.skipped_page_urls,
+            unscanned_pages=list(state.unscanned_pages),
             issues=list(state.issues),
             worker_attempt=worker_attempt,
             completed_page_urls=state.scanned_page_urls[published_page_count:],

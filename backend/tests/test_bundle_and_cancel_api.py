@@ -429,3 +429,11 @@ def test_cancel_requires_authentication(api):
     response = client.post(f"/scans/{scan_run.id}/cancel")
 
     assert response.status_code == 401
+
+
+def test_scan_list_accepts_only_known_orders(api):
+    client, session, user = api
+    _create_scan(session, user, status="complete")
+
+    assert client.get("/scans?sort=most", headers=AUTH_HEADERS).status_code == 200
+    assert client.get("/scans?sort=password", headers=AUTH_HEADERS).status_code == 422

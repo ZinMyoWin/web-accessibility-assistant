@@ -72,7 +72,7 @@ FastAPI Backend
   +--> Observability / Protection
   |       |
   |       +--> Prometheus-style `GET /metrics`
-  |       +--> In-process rate limiting (scan and auth scopes)
+  |       +--> In-process rate limiting (scan, AI repair, auth)
   |       +--> Structured slow-scan and `scan_timing` logs
   |
   +--> AI Repair Suggestions
@@ -134,10 +134,12 @@ Current status:
 - frontend source is organized under `frontend/src/`
 - `/` renders the unauthenticated public marketing landing page
 - `/dashboard` renders the authenticated home dashboard scan flow
-- public login and register pages share the `(auth)` route group layout (`/login`, `/register`, `/forgot-password`, `/reset-password`)
+- public login and register pages share the `(auth)` route group layout (`/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`)
 - login/register submit through Auth.js credentials with client validation, loading/disabled states, inline errors, "remember me" session lifetime, and terms gating on register
 - Google sign-in is scaffolded end to end (Auth.js GoogleProvider, env-gated) and exchanges the verified profile for a backend token via `POST /auth/google`; requires `GOOGLE_CLIENT_ID/SECRET` and a shared `OAUTH_PROXY_SECRET`
-- password reset is scaffolded (`/auth/forgot-password` issues a single-use token and invalidates older unused tokens, `/auth/reset-password` updates the password and invalidates remaining unused tokens); email delivery is not yet wired, and reset-link logging is disabled unless `PASSWORD_RESET_LOG_LINKS=true` is set for local development
+- sign-up saves an unconfirmed account and emails a link; `/verify-email` needs that link **and** the password before it confirms the address and logs in; a login of an unconfirmed account sends a new link
+- Google sign-in or a password reset on an unconfirmed account takes it over safely: scans stay, but the old password, sessions, unused links, ChatGPT link, saved AI key and notification address are removed
+- password reset emails a single-use link; account emails go through Brevo or, in local mode, only to the API log (see the [account email guide](../guides/account-emails.md))
 - dashboard routes are guarded by Auth.js middleware and the client dashboard shell for anonymous users
 - Auth.js manages the frontend session and stores the backend bearer token in its JWT session for API calls
 - home dashboard scan flow is implemented
@@ -190,7 +192,7 @@ Current backend responsibilities:
 - reuse one Chromium browser across queued scan jobs (worker-level `BrowserSession`), recover from crashes, and recycle it after a configurable number of jobs
 - bound scan cost with configurable render waits, screenshot caps and a multi-page time budget, and emit per-scan phase timings
 - serve a vendored axe-core asset with a worker-startup warm cache instead of fetching it from a CDN at scan time
-- enforce in-process rate limits on scan creation and auth endpoints
+- enforce in-process rate limits on scan creation, AI repair generation and auth endpoints
 - expose Prometheus-style process metrics and log slow scans
 - validate scan targets against SSRF rules (scheme/credentials/length and optional private-network blocking, re-applied to post-redirect URLs)
 
@@ -245,6 +247,7 @@ Responsibilities:
 - create the FastAPI app
 - configure CORS
 - register feature routers from `backend/app/api/`
+- give a clear answer (status 422) when the input is wrong
 
 Settings live in `backend/app/config.py`. HTTP checks live in `api/dependencies.py`; scan background execution and shared queue callbacks live in `services/scan_jobs.py`.
 
@@ -258,6 +261,7 @@ Current routes:
 - `GET /health`
 - `GET /metrics`
 - `POST /auth/signup`
+- `POST /auth/verify-email`
 - `POST /auth/login`
 - `POST /auth/google`
 - `POST /auth/forgot-password`
@@ -279,6 +283,10 @@ Current routes:
 - `POST /preferences/reset`
 - `GET /scans/{scan_id}/repair-suggestion-groups`
 - `POST /scans/{scan_id}/repair-suggestion-groups/{group_key}/generate`
+
+### `backend/app/schemas/input_rules.py`
+
+Rules for text that comes from outside: maximum length, the form of a web address, and no characters that PostgreSQL cannot save. The other schemas use these rules, so wrong input never reaches the database.
 
 ### `backend/app/schemas/scan.py`
 
@@ -335,8 +343,9 @@ Current behavior:
 - single-page scans run the full rendered-page custom plus axe-core pipeline with screenshots when available; in worker mode they are queued for the scan-worker instead of running inside the web request
 - one shared `BrowserSession` (Playwright Chromium instance) is launched lazily per scan job and reused for every page in that job; each page still gets a fresh browser context, and the browser relaunches automatically on the next page if it crashes
 - `scan_page(url, options, queue_control=None, browser_session=None)` accepts a caller-owned session: the scan-worker passes one process-level Chromium to every job (reused, recreated on crash, recycled after `SCAN_BROWSER_MAX_JOBS` jobs, closed at shutdown), while callers that do not inject a session (direct local scans) keep the create-and-close lifecycle; `SCAN_BROWSER_REUSE_ENABLED=false` makes the worker fall back to that per-scan lifecycle too
-- render waits are env-tunable (`SCAN_RENDER_IDLE_TIMEOUT_MS` default 1500 ms, `SCAN_RENDER_SETTLE_MS` default 100 ms) while still waiting on `load` + network-idle so late-rendered SPA content is captured
-- issue screenshots use a crop of at most 800 × 450 pixels centered on the visible element or, when no element is available, on the viewport. Issues sharing a selector or the viewport fallback share one capture. The scanner takes up to `SCAN_MAX_SCREENSHOTS` per page (default 10) and uploads the images to Cloudinary concurrently after capture
+- a page is ready when it has loaded, no element was added for half a second (`SCAN_RENDER_QUIET_MS`, default 500 ms) and no content request is still running. A site that never becomes quiet is scanned after `SCAN_RENDER_IDLE_TIMEOUT_MS` (default 1500 ms). `SCAN_RENDER_SETTLE_MS` (default 0) adds a fixed extra wait
+- in a multi-page scan, the next page loads in a second tab while the current page is checked. `SCAN_PAGE_CONCURRENCY` sets the number of tabs (1-4). The default is 2, or 1 when the container has less than 1 GB of memory. The pause between two requests is kept
+- an issue screenshot shows only the element of the issue, for example only the button (at most 1200 × 800 pixels), in single-page and multi-page scans. Anything fixed in front of it is hidden first. There is no picture when the element is hidden, cannot be found, or the issue is about the whole page. Issues with the same element share one picture. The scanner takes up to `SCAN_MAX_SCREENSHOTS` per page (default 20) and uploads them to Cloudinary at the same time
 - a multi-page crawl is bounded by `SCAN_MAX_SECONDS` (default 240 s): the crawl loop fails cleanly with a time-budget error instead of running unbounded
 - every scan records phase timings (`browser_setup`, `goto`, `render_wait`, `page_content`, `parse`, `custom_checks`, `axe`, `merge`, `screenshots`, `session_teardown`) which are attached to the response as an optional `timings` field and logged by the worker as one structured `scan_timing` JSON line
 - the raw-HTML fallback now runs axe-core correctly (a swallowed `NameError` previously reduced fallback scans to custom-check-only results)
@@ -361,7 +370,7 @@ Responsibilities:
 WCAG standard to axe tag mapping:
 
 - base coverage is always WCAG 2.0 A/AA (`wcag2a`, `wcag2aa`)
-- selecting 2.1 or 2.2 adds that version's A/AA tags (`wcag21a`, `wcag21aa`, `wcag22a`, `wcag22aa`)
+- selecting 2.1 adds the 2.1 tags (`wcag21a`, `wcag21aa`); selecting 2.2 adds the 2.1 **and** 2.2 tags (`wcag22a`, `wcag22aa`), because WCAG 2.2 builds on 2.1
 - AAA selections add the matching AAA tags (and `wcag2aaa` for the 2.0 base)
 - A-only selections omit all AA tags
 - `best-practice` is included unless the saved `include_best_practices` preference is false
@@ -414,11 +423,11 @@ Current responsibilities:
 
 ### `backend/app/services/rate_limit.py`
 
-In-process token-bucket rate limiter for `POST /scan/page` (per authenticated user) and `/auth/signup`, `/auth/login`, `/auth/forgot-password` (per client IP).
+In-process token-bucket rate limiter for `POST /scan/page` (per authenticated user), AI repair generation (per authenticated user) and `/auth/signup`, `/auth/login`, `/auth/verify-email`, `/auth/forgot-password`, `/auth/reset-password` (per visitor on Vercel). The browser sends these forms to the website server, not to the API: login and email confirmation through Auth.js, the other three through `frontend/src/app/api/account/[action]/route.ts`. On Vercel, the website server adds the visitor's address together with `OAUTH_PROXY_SECRET`. The API ignores an address that comes without this secret, because anybody can write such a header. Outside Vercel, or when the secret is not set on both sides, all visitors share the limit of the website server.
 
 Current responsibilities:
 
-- env knobs `RATE_LIMIT_ENABLED` (default true), `RATE_LIMIT_SCAN_PER_MINUTE` (default 30), `RATE_LIMIT_AUTH_PER_MINUTE` (default 10)
+- env knobs `RATE_LIMIT_ENABLED` (default true), `RATE_LIMIT_SCAN_PER_MINUTE` (default 30), `RATE_LIMIT_REPAIR_PER_MINUTE` (default 10; only requests that call the AI count), `RATE_LIMIT_AUTH_PER_MINUTE` (default 10)
 - return HTTP 429 with a `Retry-After` header and a scope-specific detail message
 - prune idle buckets; buckets are per process, so horizontally scaled deployments need a shared store (e.g. Redis) or ingress-level limits
 
@@ -429,7 +438,7 @@ Validates scan-target URLs and provides SSRF protection.
 Current responsibilities:
 
 - always reject non-`http(s)` schemes, URLs with embedded credentials, and URLs longer than 2048 characters
-- when `SCAN_ALLOW_PRIVATE_TARGETS=false` (recommended in production), resolve the hostname and reject private, loopback, link-local, reserved, multicast and non-global IPv4/IPv6 addresses (including resolution failures); the default `true` keeps local demo/test targets working and logs a one-time warning
+- when `SCAN_ALLOW_PRIVATE_TARGETS=false` (recommended in production), resolve the hostname and reject private, loopback, link-local, reserved, multicast and non-global IPv4/IPv6 addresses (including resolution failures); private targets are allowed by default on your own computer (with one warning in the log) and blocked by default on known hosting services such as Render
 - the scanner re-runs validation on the post-navigation/post-fetch final URL, but the redirect destination can already have been contacted and browser subrequests are not covered by that check; see the [security audit](../audits/code-quality-report.md)
 
 ### `backend/app/models/`
@@ -518,7 +527,7 @@ Contains database migration files.
 Current responsibility:
 
 - create and track the PostgreSQL schema for saved scans, issues, preferences, users, sessions, password reset tokens, user ownership fields, notification preferences, scan cancellation, repair suggestions, and scan-performance indexes
-- 18 revisions in the working tree with a single linear head `9848b576f076` (`...f072` notification preferences, `...f073` scan cancel request flag, `...f074` default WCAG standard `wcag21aa`, `...f075` performance indexes, and `...f076` MCP account links and rate limits). The f076 file was uncommitted when the audit started; this does not establish the revision of any deployed database.
+- 20 revisions in the working tree with a single linear head `9848b576f078` (`...f072` notification preferences, `...f073` scan cancel request flag, `...f074` default WCAG standard `wcag21aa`, `...f075` performance indexes, `...f076` MCP account links and rate limits, `...f077` confirmed email addresses and their links, and `...f078` pages that could not be scanned). This does not establish the revision of any deployed database.
 - the f075 indexes are `ix_scan_runs_user_id_started_at`, `ix_scan_runs_status_started_at` (worker claim), `ix_scan_runs_status_heartbeat_at` (stale recovery), and `ix_scan_issues_scan_run_id_position` (ordered issue loads); they are non-unique and additive
 
 Production startup rule:
@@ -580,13 +589,13 @@ The current multi-page scan flow is:
 
 Measured before/after evidence lives in `performance-baseline.md` and `performance-results.md`; the design rationale and bottleneck ranking live in `scan-performance-analysis.md`.
 
-- **Worker browser lifecycle:** the scan-worker owns one `BrowserSession` and passes it to every job, so production scans pay no per-scan Chromium start/teardown. The session is recreated on disconnect/browser-fatal errors and recycled after `SCAN_BROWSER_MAX_JOBS` (default 250); the one-time teardown is amortised. `SCAN_BROWSER_REUSE_ENABLED=false` restores the per-scan lifecycle (used by local/direct mode and the kill switch).
-- **Per-page costs:** render waits are bounded by `SCAN_RENDER_IDLE_TIMEOUT_MS`/`SCAN_RENDER_SETTLE_MS` (default 1500/100 ms). Chromium filters a fixed list of background ad and analytics hosts before the page renders. Screenshots are capped at `SCAN_MAX_SCREENSHOTS` per page. The vendored axe-core asset keeps all violation nodes and limits detail for results the scanner discards, such as passing checks.
+- **Worker browser lifecycle:** the scan-worker owns one `BrowserSession` and passes it to every job, so production scans pay no per-scan Chromium start/teardown. The session is recreated on disconnect/browser-fatal errors and recycled after `SCAN_BROWSER_MAX_JOBS` (default 250); the one-time teardown is amortised. `SCAN_BROWSER_REUSE_ENABLED=false` restores the per-scan lifecycle (used by local/direct mode and the kill switch). The worker opens the browser while it is idle, so the first scan after a start or a crash does not wait for it.
+- **Per-page costs:** the scanner continues as soon as the page is quiet, with `SCAN_RENDER_IDLE_TIMEOUT_MS` (default 1500 ms) as the limit. Chromium filters a fixed list of background ad and analytics hosts before the page renders. Screenshots are capped at `SCAN_MAX_SCREENSHOTS` per page. The vendored axe-core asset keeps all violation nodes and limits detail for results the scanner discards, such as passing checks.
 - **Scan budget:** multi-page crawls observe `SCAN_MAX_SECONDS` (default 240 s) between pages and fail cleanly when exceeded.
-- **API read costs:** the dashboard's 2 s poll uses `include_issues=false` (1 row, O(1) payload); the full issue list is fetched only when the issue total changes or the scan terminates.
+- **API read costs:** the dashboard first asks after 0.5 s, then slowly less often, up to every 2 s. This poll uses `include_issues=false` (1 row, O(1) payload); the full issue list is fetched only when the issue total changes or the scan terminates.
 - **DB costs:** crawl-memory lookup is one column-only SELECT, history lists batch their issue-page URLs (constant statement count), and progress publishes append only new issue rows; migration `f075` adds the supporting composite indexes.
 - **Observability:** phase timings are returned per scan and logged as `scan_timing` JSON by the worker; `/metrics` exposes request/duration/issue/queue/rate-limit series and slow scans above `SCAN_SLOW_LOG_SECONDS` get a structured warning.
-- **Protection:** scan and auth endpoints are rate limited in-process (429 + `Retry-After`); scan targets pass SSRF validation with optional private-network blocking.
+- **Protection:** scan, AI repair and auth endpoints are rate limited in-process (429 + `Retry-After`); scan targets pass SSRF validation with optional private-network blocking.
 
 ### Measured headline (production worker shape)
 
@@ -731,7 +740,7 @@ When both custom logic and axe-core find the same issue, the project keeps the c
 
 ### WCAG standard selection
 
-axe-core is run with `runOnly` tags derived from the user's saved `wcag_standard` and `include_best_practices` preferences (see `axe_scanner.build_axe_tag_values`). The default `wcag21aa` preserves the 2.1 rule coverage the scanner previously hardcoded; `wcag2aa` limits analysis to 2.0-only coverage, 2.2 selections add 2.2 tags, AAA selections add AAA tags, A-only selections drop AA tags, and best-practice rules are opt-out.
+axe-core is run with `runOnly` tags derived from the user's saved `wcag_standard` and `include_best_practices` preferences (see `axe_scanner.build_axe_tag_values`). The default `wcag21aa` preserves the 2.1 rule coverage the scanner previously hardcoded; `wcag2aa` limits analysis to 2.0-only coverage, 2.2 selections add the 2.1 and 2.2 tags, AAA selections add AAA tags, A-only selections drop AA tags, and best-practice rules are opt-out.
 
 ## 8. Current Frontend Status
 
@@ -968,6 +977,8 @@ Purpose:
 - generate one AI repair suggestion for the selected issue group
 - persist the suggestion by authenticated user, scan, and group key
 - return the saved suggestion on repeat calls unless forced regeneration is added by a future UI flow
+- give the database connection back during the AI call, then read the scan again (404 if it was deleted meanwhile)
+- limit real AI calls per user (`RATE_LIMIT_REPAIR_PER_MINUTE`, HTTP 429 with `Retry-After`)
 
 ### `POST /scans/{scan_id}/cancel`
 
@@ -1065,11 +1076,11 @@ Configuration is read from environment variables; secrets must not be committed.
 | Variable | Used By | Meaning |
 |---|---|---|
 | `NEXT_PUBLIC_API_BASE_URL` | `frontend/src/lib/api.ts` | Browser-facing FastAPI URL |
-| `AUTH_API_BASE_URL` | `frontend/src/lib/auth-options.ts` | Server-side FastAPI URL used by Auth.js |
+| `AUTH_API_BASE_URL` | `frontend/src/lib/api-server.ts` | Server-side FastAPI URL used by Auth.js and by the sign-up and password forms |
 | `AUTH_SECRET` | Auth.js | Signs the frontend session JWT |
 | `NEXTAUTH_URL` | Auth.js | Public frontend base URL |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `auth-options.ts` | Enable Google sign-in when both are set |
-| `OAUTH_PROXY_SECRET` | frontend and backend | Authenticates the trusted server-to-server `/auth/google` exchange |
+| `OAUTH_PROXY_SECRET` | frontend and backend | Authenticates the trusted server-to-server `/auth/google` exchange, and the visitor address used for the auth rate limit |
 
 ### Backend and worker
 
@@ -1083,12 +1094,13 @@ Configuration is read from environment variables; secrets must not be committed.
 | `SCAN_WORKER_REPLICAS` | `docker-compose.yml` | Number of scan-worker containers (default 1) |
 | `SCAN_WORKER_STALE_AFTER_SECONDS` | `backend/app/config.py` | Heartbeat age at which the API or worker can recover an expired claim (default 300s) |
 | `SCAN_WORKER_ID` | `backend/app/scan_worker.py` | Optional explicit worker identifier |
-| `FRONTEND_BASE_URL` | `backend/app/api/auth.py` | Base URL used to build reset links |
-| `PASSWORD_RESET_LOG_LINKS` | `backend/app/config.py` | Local-only switch for printing reset links |
+| `FRONTEND_BASE_URL` | `backend/app/services/email_service.py` | Website address in emailed links. Falls back to `FRONTEND_URL` |
+| `EMAIL_DELIVERY` | `backend/app/services/email_service.py` | `brevo` sends, `log` prints (local only), `off` (default) does neither and stops sign-up |
+| `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME` | `backend/app/services/email_service.py` | Brevo key and sender |
 | `CLOUDINARY_URL` | `backend/app/services/scanning/screenshots.py` | Enables hosted screenshot uploads |
 | `CLOUDINARY_SCREENSHOT_FOLDER` | `scanning/screenshots.py` | Cloudinary destination folder |
 | `CLOUDINARY_SCREENSHOT_FALLBACK` | `scanning/screenshots.py` | Allows inline data URL fallback after upload failure |
-| `ENCRYPTION_KEY` | `backend/app/utils/encryption.py` | Encrypts provider API keys stored in preferences |
+| `ENCRYPTION_KEY` | `backend/app/utils/encryption.py` | Encrypts provider API keys stored in preferences. When it is missing or invalid, a public development key is used and the log says so. Values saved with that key stay readable after a real key is set |
 
 ### Performance, reliability and observability knobs
 
@@ -1096,12 +1108,14 @@ Configuration is read from environment variables; secrets must not be committed.
 |---|---|---|---|
 | `SCAN_BROWSER_REUSE_ENABLED` | `true` | `scan_worker.py` | Worker reuses one Chromium across jobs; `false` restores per-scan browser lifecycle |
 | `SCAN_BROWSER_MAX_JOBS` | `250` | `scan_worker.py` | Recycle the reused browser after N jobs (controls memory growth) |
-| `SCAN_RENDER_IDLE_TIMEOUT_MS` | `1500` | `scanning/settings.py` | Network-idle ceiling per page |
-| `SCAN_RENDER_SETTLE_MS` | `100` | `scanning/settings.py` | Extra settle wait after load/network-idle |
-| `SCAN_MAX_SCREENSHOTS` | `10` | `scanning/settings.py` | Maximum unique screenshots captured per page |
+| `SCAN_RENDER_IDLE_TIMEOUT_MS` | `1500` | `scanning/settings.py` | Longest wait for a page that never becomes quiet |
+| `SCAN_RENDER_QUIET_MS` | `500` | `scanning/settings.py` | How long nothing may be added before a page counts as ready |
+| `SCAN_RENDER_SETTLE_MS` | `0` | `scanning/settings.py` | Fixed extra wait for every page |
+| `SCAN_PAGE_CONCURRENCY` | `2` (`1` below 1 GB of memory) | `scanning/settings.py` | Tabs in one multi-page scan, 1-4 |
+| `SCAN_MAX_SCREENSHOTS` | `20` | `scanning/settings.py` | Most element pictures per page |
 | `SCAN_MAX_SECONDS` | `240` | `scanning/settings.py` | Wall-clock budget for a multi-page crawl |
 | `AXE_SCRIPT_PATH` | vendored `backend/app/assets/axe.min.js` | `axe_scanner.py` | Override the axe-core asset path (CDN is fallback only) |
-| `SCAN_ALLOW_PRIVATE_TARGETS` | `true` | `url_utils.py` | Allow private/loopback scan targets; set `false` in production |
+| `SCAN_ALLOW_PRIVATE_TARGETS` | `true` locally, `false` on known hosting services | `url_utils.py` | Allow scans of private addresses. Set `false` on every public server |
 | `DB_POOL_SIZE` | `5` | `db.py` | SQLAlchemy pool size (PostgreSQL only) |
 | `DB_MAX_OVERFLOW` | `10` | `db.py` | Max overflow connections |
 | `DB_POOL_TIMEOUT` | `30` | `db.py` | Seconds to wait for a pooled connection |
@@ -1109,6 +1123,7 @@ Configuration is read from environment variables; secrets must not be committed.
 | `DB_POOL_PRE_PING` | `true` | `db.py` | Validate pooled connections before use |
 | `RATE_LIMIT_ENABLED` | `true` | `rate_limit.py` | Master switch for the in-process token-bucket limiter |
 | `RATE_LIMIT_SCAN_PER_MINUTE` | `30` | `api/dependencies.py` | Per-authenticated-user scan limit |
+| `RATE_LIMIT_REPAIR_PER_MINUTE` | `10` | `api/dependencies.py` | Per-authenticated-user limit for AI repair generation |
 | `RATE_LIMIT_AUTH_PER_MINUTE` | `10` | `api/dependencies.py` | Per-client-IP auth limit |
 | `METRICS_ENABLED` | `true` | `api/system.py` | Expose `GET /metrics` (404 when false) |
 | `SCAN_SLOW_LOG_SECONDS` | `10` | `metrics.py` | Emit a structured slow-scan log line above this duration |
@@ -1178,7 +1193,7 @@ Auth.js owns the browser session while FastAPI owns users, backend JWTs, and per
 
 ### Untrusted URL scanning
 
-`backend/app/utils/url_utils.py::validate_public_http_url` rejects non-`http(s)` schemes, URLs with embedded credentials, and URLs longer than 2048 characters. When `SCAN_ALLOW_PRIVATE_TARGETS=false`, it resolves the hostname and rejects non-global addresses, including resolution failures. The default is `true` so local demo/test pages work. The scanner re-validates the final URL only after navigation or fetching, so a private redirect destination can already have been contacted; browser subrequests and DNS rebinding also need protection. Enforce network egress restrictions and see the [security audit](../audits/code-quality-report.md).
+`backend/app/utils/url_utils.py::validate_public_http_url` rejects non-`http(s)` schemes, URLs with embedded credentials, and URLs longer than 2048 characters. When `SCAN_ALLOW_PRIVATE_TARGETS=false`, it resolves the hostname and rejects non-global addresses, including resolution failures. The default allows them on your own computer and blocks them on known hosting services. `open_scan_url` checks every redirect of plain downloads (such as `robots.txt`) before following it. For pages in Chromium, the final URL and the address that really answered are checked afterwards. The result is refused, but the address has then already been contacted. Requests that a page makes itself are not checked either. Enforce network egress restrictions and see the [security audit](../audits/code-quality-report.md).
 
 ### Browser reuse and worker memory
 
@@ -1218,7 +1233,7 @@ Vitest component tests, in-process API tests, and the Playwright suite (which mo
 - **Metrics**: process counters/histogram/gauges rendered in Prometheus text format by `GET /metrics`.
 - **ORM**: SQLAlchemy's mapping between Python classes and database tables.
 - **Phase timings**: per-scan durations (`browser_setup`, `render_wait`, `axe`, `screenshots`, etc.) attached to the response and logged as `scan_timing`.
-- **Rate limit**: in-process token bucket that returns HTTP 429 with `Retry-After` for excessive scan/auth requests.
+- **Rate limit**: in-process token bucket that returns HTTP 429 with `Retry-After` for excessive scan, AI repair or auth requests.
 - **SSRF**: server-side request forgery; mitigated by scan-target validation and optional private-network blocking.
 - **Cancel flag**: `scan_runs.cancel_requested_at`, set when a running scan is asked to stop; the worker turns it into the terminal `cancelled` status between pages.
 - **Patch bundle**: one downloadable markdown/JSON document containing every grouped repair suggestion for a scan.
@@ -1240,9 +1255,9 @@ The repository is prepared for a split deployment: Next.js on Vercel, plus a Fas
 - Dockerfile: `backend/Dockerfile`
 - Health check: `/health`
 - Startup: keep the image default command so `backend/start.sh` runs `alembic upgrade head` before Uvicorn
-- Working-tree migration head: `9848b576f076` (MCP account links and rate limits); verify the revision of the actual target database independently.
-- Required production values include `DATABASE_URL`, `AUTH_JWT_SECRET`, `FRONTEND_URL`, and a real `ENCRYPTION_KEY`
-- Recommended production additions: `SCAN_ALLOW_PRIVATE_TARGETS=false`, `METRICS_ENABLED=true`, `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` sized to the provider connection cap
+- Working-tree migration head: `9848b576f078` (pages that could not be scanned); verify the revision of the actual target database independently.
+- Required production values include `DATABASE_URL`, `AUTH_JWT_SECRET`, `FRONTEND_URL`, a real `ENCRYPTION_KEY`, and the [email settings](../guides/account-emails.md): `EMAIL_DELIVERY=brevo`, `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS`, `FRONTEND_BASE_URL`
+- Recommended production additions: `SCAN_ALLOW_PRIVATE_TARGETS=false`, the same `OAUTH_PROXY_SECRET` on the website and the API, `METRICS_ENABLED=true`, `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` sized to the provider connection cap
 - Add `CORS_ALLOWED_ORIGIN_REGEX` only when preview domains need access
 
 Do not replace the container command with direct `uvicorn`. That bypasses `backend/start.sh` and can leave the database behind the current migrations.
@@ -1263,7 +1278,8 @@ Do not replace the container command with direct `uvicorn`. That bypasses `backe
 - `AUTH_API_BASE_URL`: backend URL reachable from the Vercel server runtime
 - `AUTH_SECRET`: stable frontend session secret
 - `NEXTAUTH_URL`: deployed frontend URL
-- Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and matching `OAUTH_PROXY_SECRET` only when Google sign-in is enabled
+- Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` only when Google sign-in is enabled
+- Always set `OAUTH_PROXY_SECRET`, with the same value as on the API. The API needs it to count sign-up, login and password attempts per visitor
 
 ### Deployment verification
 
@@ -1274,7 +1290,7 @@ After deployment:
 3. Register/login through the deployed frontend.
 4. Run a scan and confirm it moves from queued to complete.
 5. Open the saved report and confirm screenshots use hosted URLs when Cloudinary is configured.
-6. Keep `PASSWORD_RESET_LOG_LINKS=false`; password reset is not production-complete until transactional email is added.
+6. Sign up with a real address and check that the confirmation and reset emails arrive.
 
 Formal hosted verification evidence is still marked incomplete in `../tracking/feature-checklist.md`.
 
@@ -1282,7 +1298,7 @@ Formal hosted verification evidence is still marked incomplete in `../tracking/f
 
 - Are the production Render/Vercel environments configured with all required auth, encryption, Cloudinary, and OAuth secrets?
 - Has each intended deployed database applied the appropriate Alembic head, including `9848b576f076` if using this MCP implementation?
-- What transactional email provider will deliver password reset links and future scan notifications?
+- Which part of the app should send future scan notifications? Account emails already use Brevo.
 - Should production add network-egress policy or DNS pinning to harden the remaining DNS-rebinding SSRF risk?
 - Should the empty root `database/` directory be removed or used for database assets?
 - Should the Playwright suite grow a seeded-backend mode that exercises the worker and database instead of only mocked API responses?

@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 
 from app.schemas.scan import ScanIssue
+from app.services.axe_scanner import SHADOW_PATH_SEPARATOR
 from app.services.scanning.settings import (
     max_screenshots_per_page,
 )
@@ -16,72 +17,131 @@ import logging
 logger = logging.getLogger("app.services.page_scanner")
 
 
-_VIEWPORT_CAPTURE_KEY = "__viewport__"
-_MAX_CAPTURE_WIDTH = 800.0
-_MAX_CAPTURE_HEIGHT = 450.0
+# A huge element, such as a page section, is cut to its first part.
+_MAX_CAPTURE_WIDTH = 1200
+_MAX_CAPTURE_HEIGHT = 800
+_JPEG_QUALITY = 80
+_MAX_PARALLEL_UPLOADS = 8
+
+
+# These elements stand for the whole page, so there is no single thing to show.
+_PAGE_LEVEL_PATHS = {"html", "body", "head"}
+
+
+# Runs inside the scanned page. It finds one element, brings it into view and
+# answers with the box to photograph, or null when a visitor cannot see it.
+_LOCATE_ELEMENT_SCRIPT = r"""
+([path, separator, maxWidth, maxHeight]) => {
+  let root = document
+  let element = null
+  for (const selector of path.split(separator)) {
+    element = root.querySelector(selector)
+    if (!element) return null
+    root = element.shadowRoot ?? element
+  }
+  const isVisible = (box) => box.width >= 1 && box.height >= 1
+  if (element.checkVisibility &&
+      !element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return null
+  if (!isVisible(element.getBoundingClientRect())) return null
+
+  const viewWidth = document.documentElement.clientWidth || window.innerWidth
+  const viewHeight = window.innerHeight
+  const tall = element.getBoundingClientRect().height > viewHeight
+  element.scrollIntoView({
+    behavior: "instant", block: tall ? "start" : "center", inline: "center",
+  })
+
+  // A paragraph is as wide as its column, even when it has two words, so crop
+  // to the words. Buttons and boxes with a border keep their full shape.
+  const measure = () => {
+    const box = element.getBoundingClientRect()
+    const style = getComputedStyle(element)
+    const isControl = element.matches("a, button, input, select, textarea, summary, [role=button]")
+    const hasShape = style.backgroundImage !== "none" ||
+      (isControl && !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor)) ||
+      ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(style[`border${side}Width`]) > 0)
+    if (element.childElementCount === 0 && element.textContent.trim()) {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      const words = range.getBoundingClientRect()
+      if (!hasShape && isVisible(words) && words.width < box.width) {
+        const pad = 4
+        const left = Math.max(words.left - pad, box.left)
+        return {
+          left, top: box.top, width: Math.min(words.right + pad, box.right) - left,
+          height: box.height,
+        }
+      }
+    }
+    return box
+  }
+
+  // Hide cookie banners and sticky headers that lie on top of the element.
+  const isInside = (node) => {
+    for (let current = node; current; current = current.parentNode ?? current.host) {
+      if (current === element) return true
+    }
+    return false
+  }
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const box = measure()
+    const x = Math.min(Math.max(box.left + box.width / 2, 0), viewWidth - 1)
+    const y = Math.min(Math.max(box.top + Math.min(box.height, viewHeight) / 2, 0), viewHeight - 1)
+    let cover = document.elementFromPoint(x, y)
+    if (!cover || isInside(cover) || cover.contains(element)) break
+    while (cover && !["fixed", "sticky"].includes(getComputedStyle(cover).position)) {
+      cover = cover.parentElement
+    }
+    if (!cover || cover.contains(element)) break
+    cover.style.setProperty("visibility", "hidden", "important")
+  }
+
+  const box = measure()
+  const x = Math.max(Math.floor(box.left), 0)
+  const y = Math.max(Math.floor(box.top), 0)
+  const width = Math.min(Math.ceil(box.left + box.width), viewWidth, x + maxWidth) - x
+  const height = Math.min(Math.ceil(box.top + box.height), viewHeight, y + maxHeight) - y
+  return width >= 1 && height >= 1 ? { x, y, width, height } : null
+}
+"""
 
 
 def _attach_issue_screenshots(page, issues: list[ScanIssue]) -> None:
-    """Capture one screenshot per unique element and upload them in parallel.
+    """Give each issue a picture of only the element it is about.
 
-    Issues that point at the same selector (or that all fall back to the
-    viewport shot) share a single capture, and Cloudinary uploads run
-    concurrently after capture instead of blocking the browser loop. At most
-    ``SCAN_MAX_SCREENSHOTS`` unique captures happen per page; issues beyond the
-    cap keep ``screenshot_data_url = None``.
+    Issues about the same element share one picture, and uploads run at the same
+    time after all pictures are taken. At most ``SCAN_MAX_SCREENSHOTS`` pictures
+    are taken per page. An issue keeps ``screenshot_data_url = None`` when its
+    element is hidden, missing or the whole page: no picture is better than a
+    picture of something else.
     """
     max_captures = max_screenshots_per_page()
     captures: dict[str, bytes | None] = {}
-    issue_capture_keys: list[str | None] = []
+    taken = 0
+    selectors = [_build_issue_selector(issue) for issue in issues]
 
-    for issue in issues:
-        selector = _build_issue_selector(issue)
-        capture_key: str | None = selector or _VIEWPORT_CAPTURE_KEY
-        if capture_key not in captures:
-            if len(captures) >= max_captures:
-                issue_capture_keys.append(None)
-                continue
-            captures[capture_key] = _capture_screenshot_bytes(page, selector)
-        issue_capture_keys.append(capture_key)
+    for selector in selectors:
+        if selector is None or selector in captures or taken >= max_captures:
+            continue
+        captures[selector] = _capture_screenshot_bytes(page, selector)
+        taken += captures[selector] is not None
 
     stored_urls = _store_screenshots_concurrently(captures)
-    for issue, capture_key in zip(issues, issue_capture_keys):
-        issue.screenshot_data_url = (
-            stored_urls.get(capture_key) if capture_key is not None else None
-        )
+    for issue, selector in zip(issues, selectors):
+        issue.screenshot_data_url = stored_urls.get(selector) if selector else None
 
 
-def _capture_screenshot_bytes(page, selector: str | None) -> bytes | None:
-    if selector:
-        try:
-            locator = page.locator(selector).first
-            if locator.count() > 0:
-                locator.scroll_into_view_if_needed(timeout=2000)
-                box = locator.bounding_box()
-                if box:
-                    return page.screenshot(
-                        type="jpeg",
-                        quality=65,
-                        clip=_build_context_clip(page, box),
-                    )
-        except Exception:
-            pass
-
+def _capture_screenshot_bytes(page, selector: str) -> bytes | None:
     try:
-        viewport = page.viewport_size or {"width": 1280, "height": 720}
-        width = min(viewport["width"], _MAX_CAPTURE_WIDTH)
-        height = min(viewport["height"], _MAX_CAPTURE_HEIGHT)
-        return page.screenshot(
-            type="jpeg",
-            quality=65,
-            clip={
-                "x": (viewport["width"] - width) / 2,
-                "y": (viewport["height"] - height) / 2,
-                "width": width,
-                "height": height,
-            },
+        clip = page.evaluate(
+            _LOCATE_ELEMENT_SCRIPT,
+            [selector, SHADOW_PATH_SEPARATOR, _MAX_CAPTURE_WIDTH, _MAX_CAPTURE_HEIGHT],
         )
+        if not clip:
+            return None
+        return page.screenshot(type="jpeg", quality=_JPEG_QUALITY, clip=clip)
     except Exception:
+        logger.debug("could not capture %s", selector, exc_info=True)
         return None
 
 
@@ -98,7 +158,7 @@ def _store_screenshots_concurrently(
         stored[key] = _store_screenshot(image_bytes, "image/jpeg")
         return stored
 
-    with ThreadPoolExecutor(max_workers=min(4, len(pending))) as executor:
+    with ThreadPoolExecutor(max_workers=min(_MAX_PARALLEL_UPLOADS, len(pending))) as executor:
         futures = {
             key: executor.submit(_store_screenshot, image_bytes, "image/jpeg")
             for key, image_bytes in pending.items()
@@ -112,38 +172,13 @@ def _store_screenshots_concurrently(
 
 
 def _build_issue_selector(issue: ScanIssue) -> str | None:
-    if issue.dom_path == "html":
-        return "html"
-
     if issue.dom_path:
-        return issue.dom_path
+        return None if issue.dom_path in _PAGE_LEVEL_PATHS else issue.dom_path
 
     if issue.element.startswith("id='") and issue.element.endswith("'"):
         return f"[{issue.element}]"
 
     return None
-
-
-def _build_context_clip(page, box: dict[str, float]) -> dict[str, float]:
-    viewport = page.viewport_size or {"width": 1280, "height": 720}
-
-    padding_x = 64.0
-    padding_y = 48.0
-    clip_width = min(
-        max(box["width"] + 2 * padding_x, 480.0), _MAX_CAPTURE_WIDTH, viewport["width"]
-    )
-    clip_height = min(
-        max(box["height"] + 2 * padding_y, 270.0), _MAX_CAPTURE_HEIGHT, viewport["height"]
-    )
-    center_x = (max(box["x"], 0.0) + min(box["x"] + box["width"], viewport["width"])) / 2
-    center_y = (max(box["y"], 0.0) + min(box["y"] + box["height"], viewport["height"])) / 2
-
-    return {
-        "x": min(max(center_x - clip_width / 2, 0.0), viewport["width"] - clip_width),
-        "y": min(max(center_y - clip_height / 2, 0.0), viewport["height"] - clip_height),
-        "width": clip_width,
-        "height": clip_height,
-    }
 
 
 def _to_data_url(image_bytes: bytes, mime_type: str) -> str:

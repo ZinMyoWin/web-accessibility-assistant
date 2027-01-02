@@ -1,7 +1,8 @@
 "use client"
 
-import React, { createContext, useContext, useEffect, useState } from "react"
-import { API_BASE_URL, authHeaders } from "@/lib/api"
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react"
+import { apiFetch } from "@/lib/api"
+import { ApiError, getApiErrorMessage } from "@/lib/api-error"
 import { useAuth } from "@/lib/contexts/AuthContext"
 
 export interface AppPreferences {
@@ -60,7 +61,7 @@ const defaultPreferences: AppPreferences = {
   respect_robots_txt: true,
   skip_previously_scanned_pages: true,
 
-  wcag_standard: "wcag2aa",
+  wcag_standard: "wcag21aa",
   include_best_practices: true,
   fail_on_experimental: false,
 
@@ -69,9 +70,9 @@ const defaultPreferences: AppPreferences = {
   notify_on_scan_complete: true,
   notify_on_scan_failed: true,
   notify_on_high_severity: false,
-  notify_score_threshold_enabled: true,
+  notify_score_threshold_enabled: false,
   notify_score_threshold: 70,
-  notify_severities: ["high", "medium"],
+  notify_severities: ["high"],
   weekly_summary: false,
 
   theme: "light",
@@ -84,7 +85,9 @@ interface PreferencesContextValue {
   preferences: AppPreferences
   isLoading: boolean
   error: string | null
-  updatePreferences: (newPrefs: Partial<AppPreferences>) => Promise<void>
+  reloadPreferences: () => void
+  /** Returns the settings as the server saved them. */
+  updatePreferences: (newPrefs: Partial<AppPreferences>) => Promise<AppPreferences>
   clearScanHistory: () => Promise<void>
   resetPreferences: () => Promise<void>
 }
@@ -96,6 +99,8 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
   const [preferences, setPreferences] = useState<AppPreferences>(defaultPreferences)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [reloadCount, setReloadCount] = useState(0)
+  const reloadPreferences = useCallback(() => setReloadCount((count) => count + 1), [])
 
   useEffect(() => {
     async function fetchPreferences() {
@@ -111,9 +116,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       setIsLoading(true)
       setError(null)
       try {
-        const response = await fetch(`${API_BASE_URL}/preferences`, {
-          headers: authHeaders(token),
-        })
+        const response = await apiFetch("/preferences", token)
         if (!response.ok) {
           throw new Error("Failed to load preferences.")
         }
@@ -127,9 +130,9 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       }
     }
     void fetchPreferences()
-  }, [status, token])
+  }, [status, token, reloadCount])
 
-  async function updatePreferences(newPrefs: Partial<AppPreferences>) {
+  async function updatePreferences(newPrefs: Partial<AppPreferences>): Promise<AppPreferences> {
     if (!token) {
       throw new Error("Authentication required.")
     }
@@ -146,20 +149,20 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
     }
 
     try {
-      const response = await fetch(`${API_BASE_URL}/preferences`, {
+      const response = await apiFetch("/preferences", token, {
         method: "PUT",
-        headers: authHeaders(token, {
-          "Content-Type": "application/json",
-        }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
 
       if (!response.ok) {
-        throw new Error("Failed to save preferences.")
+        const message = await getApiErrorMessage(response, "Failed to save preferences.")
+        throw new ApiError(message, response.status)
       }
 
       const updated = (await response.json()) as AppPreferences
       setPreferences(updated)
+      return updated
     } catch (err) {
       throw err instanceof Error ? err : new Error("Failed to save preferences.")
     }
@@ -170,10 +173,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       throw new Error("Authentication required.")
     }
 
-    const response = await fetch(`${API_BASE_URL}/scans`, {
-      method: "DELETE",
-      headers: authHeaders(token),
-    })
+    const response = await apiFetch("/scans", token, { method: "DELETE" })
     if (!response.ok) {
       throw new Error("Failed to clear scan history.")
     }
@@ -184,10 +184,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       throw new Error("Authentication required.")
     }
 
-    const response = await fetch(`${API_BASE_URL}/preferences/reset`, {
-      method: "POST",
-      headers: authHeaders(token),
-    })
+    const response = await apiFetch("/preferences/reset", token, { method: "POST" })
     if (!response.ok) {
       throw new Error("Failed to reset preferences.")
     }
@@ -202,6 +199,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
         preferences,
         isLoading,
         error,
+        reloadPreferences,
         updatePreferences,
         clearScanHistory,
         resetPreferences,

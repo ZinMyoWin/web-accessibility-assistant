@@ -8,7 +8,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { ExportBar } from "@/components/reports/ExportBar"
 import { ReportHeader } from "@/components/reports/ReportHeader"
 import { SummaryGrid } from "@/components/reports/SummaryGrid"
-import { PagesTab } from "@/components/reports/PagesTab"
+import { PagesPrintView, PagesTab } from "@/components/reports/PagesTab"
 import { AiSuggestionsTab } from "@/components/reports/AiSuggestionsTab"
 import {
   fetchSavedScan,
@@ -153,7 +153,7 @@ function ReportsPageContent() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="pages" className="min-w-0">
+        <TabsContent value="pages" className="min-w-0 print:hidden">
           <PagesTab pagesData={report.pagesData} />
         </TabsContent>
         <TabsContent value="ai" className="min-w-0">
@@ -164,6 +164,8 @@ function ReportsPageContent() {
         </TabsContent>
       </Tabs>
 
+      {/* Outside the tabs, so it prints whichever tab is open. */}
+      <PagesPrintView pagesData={report.pagesData} />
 
       <div
         role="status"

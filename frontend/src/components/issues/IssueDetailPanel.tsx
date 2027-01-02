@@ -2,6 +2,7 @@
 
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Badge, type BadgeVariant } from "@/components/ui/badge"
+import { IssueScreenshot } from "@/components/issues/IssueScreenshot"
 import type { IssueListItem } from "@/lib/saved-scans"
 
 interface IssueDetailPanelProps {
@@ -56,18 +57,14 @@ export function IssueDetailPanel({ issue }: IssueDetailPanelProps) {
           </div>
         </section>
 
-        {issue.screenshotDataUrl && (
-          <section>
-            <SectionLabel>Screenshot</SectionLabel>
-            <div className="overflow-hidden rounded-lg border border-border bg-background">
-              <img
-                className="block max-h-[300px] w-full object-contain"
-                src={issue.screenshotDataUrl}
-                alt={`Screenshot for ${issue.title}`}
-              />
-            </div>
-          </section>
-        )}
+        <section>
+          <SectionLabel>Screenshot</SectionLabel>
+          <IssueScreenshot
+            key={issue.screenshotDataUrl}
+            src={issue.screenshotDataUrl}
+            alt={`Screenshot for ${issue.title}`}
+          />
+        </section>
 
         {/* WCAG reference */}
         <section>

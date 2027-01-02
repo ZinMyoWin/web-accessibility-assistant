@@ -13,6 +13,7 @@ import {
   deriveIssueCategory,
   getIssueWcagReference,
   buildFinderHint,
+  WCAG_CRITERION_PATTERN,
 } from "./issues"
 import { scanStatusLabel } from "@/lib/scan-status"
 
@@ -105,6 +106,17 @@ export function mapSavedScanToReportData(scan: SavedScanDetail): ReportViewData 
     ...skippedPageUrls.map((skippedUrl) => ({
       url: skippedUrl,
       status: "skipped" as const,
+      issues: 0,
+      critical: 0,
+      serious: 0,
+      moderate: 0,
+      minor: 0,
+      elements: [],
+    })),
+    ...(scan.unscanned_pages ?? []).map(({ url, reason }) => ({
+      url,
+      reason,
+      status: "unscanned" as const,
       issues: 0,
       critical: 0,
       serious: 0,
@@ -222,7 +234,7 @@ function buildWcagPrinciples(issues: SavedScanIssue[]): ReportWcagPrincipleItem[
 
   for (const issue of issues) {
     const criteria = issue.wcag_criteria ?? []
-    const digits = criteria.map((criterion) => criterion.match(/(\d)\./)?.[1]).filter(Boolean) as string[]
+    const digits = criteria.map((criterion) => criterion.match(WCAG_CRITERION_PATTERN)?.[1]).filter(Boolean) as string[]
 
     if (digits.includes("1")) {
       count.perceivable += 1

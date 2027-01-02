@@ -172,6 +172,21 @@ def test_invalid_assertions_are_rejected(api, changes):
     assert response.json() == {"detail": "Invalid or expired MCP assertion."}
 
 
+def test_small_clock_difference_between_servers_is_accepted(api):
+    client, _, _, _, _ = api
+    link(api)
+    now = int(time.time())
+
+    def status(issued: int) -> int:
+        token = assertion(iat=issued, exp=issued + 60)
+        return client.get("/mcp/identity", headers={"Authorization": f"Bearer {token}"}).status_code
+
+    assert status(now + 10) == 200
+    assert status(now - 70) == 200
+    assert status(now + 60) == 401
+    assert status(now - 120) == 401
+
+
 def test_missing_auth_unknown_identity_and_disabled_configuration(api, monkeypatch):
     client, _, _, tokens, _ = api
     assert client.get("/mcp/identity").status_code == 401
@@ -233,9 +248,18 @@ def test_scans_and_issues_are_bounded_scoped_and_exclude_sensitive_columns(api):
         event.remove(engine, "before_cursor_execute", capture)
 
 
+@pytest.mark.parametrize(("search", "found"), [("_", 0), ("%25", 0), ("%5C", 0), ("EXAMPLE", 1)])
+def test_search_reads_special_characters_as_normal_text(api, search, found):
+    client, _, _, _, _ = api
+    link(api)
+    seed_scan(api, issues=0)
+    response = client.get(f"/mcp/scans?q={search}", headers=headers())
+    assert response.json()["total"] == found
+
+
 @pytest.mark.parametrize("path", [
     "/mcp/scans?limit=21", "/mcp/scans?offset=-1", "/mcp/scans?offset=100001",
-    "/mcp/scans?status=unknown", "/mcp/scans?q=" + "x" * 201,
+    "/mcp/scans?status=unknown", "/mcp/scans?q=" + "x" * 201, "/mcp/scans?q=%00",
     "/mcp/scans/not-a-uuid", f"/mcp/scans/{uuid4()}/issues?limit=51",
     f"/mcp/scans/{uuid4()}/issues?severity=critical",
 ])

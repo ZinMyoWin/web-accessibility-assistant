@@ -18,17 +18,11 @@ const themes = [
 
 const densities = ["Compact", "Default", "Comfortable"]
 
+// The other themes and densities have no styles yet, so they cannot be chosen.
+const ACTIVE_THEME = "light"
+const ACTIVE_DENSITY = "Comfortable"
+
 export function AppearanceSection({ draft, updateDraft }: AppearanceSectionProps) {
-  // Map "density" schema to UI densities (comfortable/compact)
-  // Schema defines "comfortable" vs "compact"
-  const densityMap: Record<string, string> = {
-    comfortable: "Comfortable",
-    default: "Default",
-    compact: "Compact"
-  }
-
-  const currentDensityLabel = densityMap[draft.density?.toLowerCase()] || "Default"
-
   return (
     <SectionCard
       id="sec-appear"
@@ -42,18 +36,18 @@ export function AppearanceSection({ draft, updateDraft }: AppearanceSectionProps
       }
     >
       {/* Theme cards */}
-      <FieldRow label="Theme">
+      <FieldRow label="Theme" hint="Dark and System are coming soon.">
         <div className="flex flex-col gap-3 sm:flex-row">
           {themes.map((t) => (
             <button
               key={t.value}
-              aria-pressed={draft.theme === t.value}
-              onClick={() => updateDraft({ theme: t.value })}
+              disabled={t.value !== ACTIVE_THEME}
+              aria-pressed={t.value === ACTIVE_THEME}
               className={cn(
                 "flex flex-1 flex-col overflow-hidden rounded-[10px] border transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                draft.theme === t.value
+                t.value === ACTIVE_THEME
                   ? "border-primary ring-2 ring-primary/10"
-                  : "border-input hover:border-primary/50"
+                  : "cursor-not-allowed border-input opacity-60"
               )}
             >
               {/* Preview block */}
@@ -67,14 +61,14 @@ export function AppearanceSection({ draft, updateDraft }: AppearanceSectionProps
               </div>
               {/* Label */}
               <div className="flex items-center px-3 py-2.5">
-                <span className={cn("text-sm font-medium", draft.theme === t.value ? "text-accent-foreground" : "text-foreground")}>
+                <span className={cn("text-sm font-medium", t.value === ACTIVE_THEME ? "text-accent-foreground" : "text-foreground")}>
                   {t.label}
                 </span>
                 <div className={cn(
                   "ml-auto flex size-3.5 items-center justify-center rounded-full border",
-                  draft.theme === t.value ? "border-primary bg-primary" : "border-input bg-muted"
+                  t.value === ACTIVE_THEME ? "border-primary bg-primary" : "border-input bg-muted"
                 )}>
-                  {draft.theme === t.value && <div className="size-1.5 rounded-full bg-white" />}
+                  {t.value === ACTIVE_THEME && <div className="size-1.5 rounded-full bg-white" />}
                 </div>
               </div>
             </button>
@@ -83,18 +77,18 @@ export function AppearanceSection({ draft, updateDraft }: AppearanceSectionProps
       </FieldRow>
 
       {/* Density */}
-      <FieldRow label="Interface density">
+      <FieldRow label="Interface density" hint="More densities are coming soon.">
         <div className="flex flex-wrap gap-2">
           {densities.map((d) => (
             <button
               key={d}
-              aria-pressed={currentDensityLabel === d}
-              onClick={() => updateDraft({ density: d.toLowerCase() })}
+              disabled={d !== ACTIVE_DENSITY}
+              aria-pressed={d === ACTIVE_DENSITY}
               className={cn(
                 "flex-1 rounded-[10px] border px-3 py-2 text-center text-sm font-medium transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                currentDensityLabel === d
+                d === ACTIVE_DENSITY
                   ? "border-primary bg-secondary text-primary"
-                  : "border-input bg-muted text-muted-foreground hover:border-primary/50"
+                  : "cursor-not-allowed border-input bg-muted text-muted-foreground opacity-60"
               )}
             >
               {d}

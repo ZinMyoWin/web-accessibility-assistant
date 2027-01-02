@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -8,7 +9,7 @@ from app.models.auth import User
 import app.models.preferences  # noqa: F401
 from app.models.scan import ScanIssueRecord, ScanRun
 from app.repositories import scan_repository
-from app.schemas.scan import ScanIssue, ScanPageResponse, ScanSummary
+from app.schemas.scan import ScanIssue, ScanPageResponse, ScanSummary, UnscannedPage
 
 
 def _session():
@@ -351,3 +352,97 @@ def test_queue_controls_do_not_update_another_users_scan():
     )
 
     assert updated is None
+
+
+def test_unscanned_pages_are_saved_during_and_after_a_scan():
+    missing = UnscannedPage(url="https://example.com/missing", reason="Page not found (404)")
+    blocked = UnscannedPage(url="https://example.com/private", reason="Blocked")
+    with _session() as session:
+        scan_run = _scan_run(worker_attempts=0)
+        session.add(scan_run)
+        session.commit()
+
+        scan_repository.update_scan_progress(session, scan_run.id, unscanned_pages=[missing])
+        assert scan_repository.to_saved_scan_response(scan_run).unscanned_pages == [missing]
+
+        now = datetime.now(UTC)
+        result = ScanPageResponse(
+            url="https://example.com",
+            scanned_at=now.isoformat(),
+            mode="multi",
+            unscanned_pages=[missing, blocked],
+            summary=ScanSummary(total_issues=0, high=0, medium=0, low=0),
+            issues=[],
+        )
+        scan_repository.complete_running_scan(session, scan_run.id, result=result, completed_at=now)
+        assert scan_repository.to_saved_scan_response(scan_run).unscanned_pages == [missing, blocked]
+
+
+def test_scans_from_before_this_field_have_no_unscanned_pages():
+    with _session() as session:
+        scan_run = _scan_run(unscanned_pages=None)
+        session.add(scan_run)
+        session.commit()
+
+        assert scan_repository.to_saved_scan_response(scan_run).unscanned_pages == []
+
+
+@pytest.mark.parametrize(
+    ("sort", "first_page"),
+    [
+        ("newest", ["d", "c"]),
+        ("oldest", ["a", "b"]),
+        ("most", ["a", "d"]),
+        # "b" and "c" have the same number of issues, so the newer one is first.
+        ("fewest", ["c", "b"]),
+    ],
+)
+def test_the_scan_list_is_sorted_before_it_is_cut_into_pages(sort, first_page):
+    session = _session()
+    user_id = uuid4()
+    for day, (name, issues) in enumerate([("a", 90), ("b", 1), ("c", 1), ("d", 5)], start=1):
+        session.add(
+            _scan_run(
+                user_id=user_id,
+                requested_url=f"https://{name}",
+                total_issues=issues,
+                started_at=datetime(2026, 1, day, tzinfo=UTC),
+            )
+        )
+    session.commit()
+
+    response = scan_repository.list_saved_scans(
+        session, user_id=user_id, limit=2, offset=0, sort=sort
+    )
+
+    assert [item.requested_url for item in response.items] == [f"https://{name}" for name in first_page]
+
+
+@pytest.mark.parametrize(
+    ("search", "found"),
+    [
+        ("a_a", {"https://example.com/a_a"}),
+        ("%", {"https://example.com/100%"}),
+        ("\\", {"https://example.com/back\\slash"}),
+        ("/A", {"https://example.com/a_a", "https://example.com/aga"}),
+        ("final_address", {"https://example.com/aga"}),
+    ],
+)
+def test_the_search_reads_special_characters_as_normal_text(search, found):
+    session = _session()
+    user_id = uuid4()
+    for path in ("a_a", "aga", "100%", "back\\slash"):
+        session.add(
+            _scan_run(
+                user_id=user_id,
+                requested_url=f"https://example.com/{path}",
+                final_url="https://example.com/final_address" if path == "aga" else None,
+            )
+        )
+    session.commit()
+
+    response = scan_repository.list_saved_scans(
+        session, user_id=user_id, limit=10, offset=0, q=search
+    )
+
+    assert {item.requested_url for item in response.items} == found

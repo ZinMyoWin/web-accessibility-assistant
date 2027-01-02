@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from html.parser import HTMLParser
+import re
 
 from app.schemas.scan import ScanIssue
 from app.services.scanning.types import (
@@ -36,6 +37,14 @@ VOID_ELEMENTS = {
 PATH_NOISE_TAGS = {"meta", "link", "script", "style", "br"}
 
 
+# A browser with JavaScript never shows this content, so it cannot have issues.
+INERT_TAGS = {"noscript", "template"}
+
+
+# Nearby ancestors keep their class names so the path stays readable.
+DETAILED_PATH_PARTS = 8
+
+
 class AccessibilityHTMLParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -46,6 +55,7 @@ class AccessibilityHTMLParser(HTMLParser):
         self._active_heading: dict[str, str] | None = None
         self._tag_stack: list[str] = []
         self._child_counts_stack: list[Counter[str]] = [Counter()]
+        self._inert_depth: int | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attrs_map = {key: value or "" for key, value in attrs}
@@ -57,12 +67,19 @@ class AccessibilityHTMLParser(HTMLParser):
         current_descriptor = _build_tag_descriptor(tag, attrs_map, current_counter[tag])
         dom_path = _build_dom_path(self._tag_stack, current_descriptor)
 
+        if self._inert_depth is not None:
+            self._push_open_tag(tag, current_descriptor)
+            return
+
         if tag == "html":
             self.data.html_lang = attrs_map.get("lang", "").strip() or None
             self.data.html_position = position
             self.data.html_source_hint = source_hint
 
-        if tag == "title":
+        # An SVG icon can have its own <title>; it does not name the page.
+        if tag == "title" and not any(
+            _descriptor_tag(parent) == "svg" for parent in self._tag_stack
+        ):
             self._in_title = True
 
         if tag == "img":
@@ -109,11 +126,22 @@ class AccessibilityHTMLParser(HTMLParser):
                 }
             )
 
+        if tag in INERT_TAGS:
+            self._inert_depth = len(self._tag_stack)
+        self._push_open_tag(tag, current_descriptor)
+
+    def _push_open_tag(self, tag: str, descriptor: str) -> None:
         if tag not in VOID_ELEMENTS:
-            self._tag_stack.append(current_descriptor)
+            self._tag_stack.append(descriptor)
             self._child_counts_stack.append(Counter())
 
     def handle_endtag(self, tag: str) -> None:
+        if self._inert_depth is not None:
+            self._close_tag(tag)
+            if len(self._tag_stack) <= self._inert_depth:
+                self._inert_depth = None
+            return
+
         if tag == "title":
             self._in_title = False
 
@@ -127,12 +155,21 @@ class AccessibilityHTMLParser(HTMLParser):
             self.data.heading_levels.append(self._active_heading)
             self._active_heading = None
 
-        if tag not in VOID_ELEMENTS and self._tag_stack:
-            self._tag_stack.pop()
-            if len(self._child_counts_stack) > 1:
-                self._child_counts_stack.pop()
+        self._close_tag(tag)
+
+    def _close_tag(self, tag: str) -> None:
+        # Close up to the matching tag, so one forgotten </p> does not shift
+        # the path of every later element.
+        for index in range(len(self._tag_stack) - 1, -1, -1):
+            if _descriptor_tag(self._tag_stack[index]) == tag:
+                del self._tag_stack[index:]
+                del self._child_counts_stack[index + 1 :]
+                return
 
     def handle_data(self, data: str) -> None:
+        if self._inert_depth is not None:
+            return
+
         if self._in_title:
             self._title_parts.append(data)
 
@@ -278,14 +315,32 @@ def _assign_issue_page_url(issues: list[ScanIssue], page_url: str) -> None:
         issue.source = issue.source or "custom"
 
 
+def _escape_css_identifier(value: str) -> str:
+    """Escape a class name or id for use in a selector, like ``CSS.escape``.
+
+    ``md:w-1/2`` is a normal Tailwind class name, but ``:`` and ``/`` have their
+    own meaning in a selector. ``md\\:w-1\\/2`` matches the class again.
+    """
+    escaped = re.sub(
+        r"[^\w\-\u0080-\U0010ffff]", lambda match: "\\" + match.group(0), value
+    )
+    if re.match(r"-?[0-9]", escaped):
+        position = 1 if escaped[0] == "-" else 0
+        digit = escaped[position]
+        escaped = f"{escaped[:position]}\\{ord(digit):x} {escaped[position + 1:]}"
+    return "\\-" if escaped == "-" else escaped
+
+
 def _build_tag_descriptor(tag: str, attrs_map: dict[str, str], occurrence: int) -> str:
     element_id = attrs_map.get("id", "").strip()
     if element_id:
-        return f"{tag}#{element_id}"
+        return f"{tag}#{_escape_css_identifier(element_id)}"
 
     class_names = [name for name in attrs_map.get("class", "").split() if name]
     if class_names:
-        descriptor = f"{tag}." + ".".join(class_names[:2])
+        descriptor = f"{tag}." + ".".join(
+            _escape_css_identifier(name) for name in class_names[:2]
+        )
     else:
         descriptor = tag
 
@@ -325,10 +380,15 @@ def _build_dom_path(stack: list[str], current_descriptor: str) -> str:
     if body_index is not None:
         parts = parts[body_index:]
 
-    if len(parts) > 8:
-        parts = parts[-8:]
+    # Dropping the first parts would let the path match an earlier element, so
+    # distant ancestors are shortened instead.
+    distant = [_shorten_descriptor(part) for part in parts[:-DETAILED_PATH_PARTS]]
+    return " > ".join([*distant, *parts[-DETAILED_PATH_PARTS:]])
 
-    return " > ".join(parts)
+
+def _shorten_descriptor(descriptor: str) -> str:
+    position = re.search(r":nth-of-type\(\d+\)$", descriptor)
+    return _descriptor_tag(descriptor) + position.group(0) if position else descriptor
 
 
 def _descriptor_tag(descriptor: str) -> str:

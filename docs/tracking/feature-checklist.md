@@ -46,6 +46,7 @@ for the scope and evidence of the December 5, 2026 production check.
 - [x] Repair suggestion patch-bundle export endpoint `GET /scans/{scan_id}/repair-suggestion-bundle`
 - [x] Scan cancel endpoint `POST /scans/{scan_id}/cancel`
 - [x] User sign-up endpoint `POST /auth/signup`
+- [x] Email confirmation endpoint `POST /auth/verify-email`
 - [x] User login endpoint `POST /auth/login`
 - [x] Google profile exchange endpoint `POST /auth/google`
 - [x] Forgot-password endpoint `POST /auth/forgot-password`
@@ -55,6 +56,7 @@ for the scope and evidence of the December 5, 2026 production check.
 - [x] Password hashing for stored user records
 - [x] Persisted user session tokens
 - [x] Single-use password reset tokens with older-link invalidation
+- [x] Safe takeover of an unconfirmed account by Google sign-in or a password reset
 - [x] Authenticated-user ownership for scan records
 - [x] Authenticated-user ownership for preferences
 - [x] Saved preferences applied as scan defaults for single, background, and worker paths
@@ -236,11 +238,13 @@ for the scope and evidence of the December 5, 2026 production check.
 - [x] Measured baseline and post-optimization evidence (`docs/architecture/performance-baseline.md`, `performance-results.md`, `scan-performance-analysis.md`)
 - [x] Worker-level Chromium reuse across queued scan jobs (`SCAN_BROWSER_REUSE_ENABLED`, recycle after `SCAN_BROWSER_MAX_JOBS`)
 - [x] Browser crash/disconnect recovery plus one-time per-worker session teardown
-- [x] Configurable render waits (`SCAN_RENDER_IDLE_TIMEOUT_MS`, `SCAN_RENDER_SETTLE_MS`)
-- [x] Screenshot capture cap per page (`SCAN_MAX_SCREENSHOTS`) and per-image crop limit (800 × 450 pixels)
+- [x] A scan continues as soon as the page is quiet (`SCAN_RENDER_QUIET_MS`, limit `SCAN_RENDER_IDLE_TIMEOUT_MS`)
+- [x] Multi-page scans load the next page while the current one is checked (`SCAN_PAGE_CONCURRENCY`)
+- [x] The worker opens its browser before the first scan arrives
+- [x] Screenshots show only the element of the issue, in single-page and multi-page scans, with a limit per page (`SCAN_MAX_SCREENSHOTS`)
 - [x] Vendored, pinned axe-core asset with worker-startup warm cache (`AXE_SCRIPT_PATH`, CDN fallback only)
 - [x] axe-core keeps full node details for violations and limits unused results to reduce peak scanning memory
-- [x] The scan browser skips known background ad and analytics requests to reduce memory use while keeping screenshots available on single-page scans
+- [x] The scan browser skips known background ad and analytics requests to reduce memory use while keeping screenshots available
 - [x] Per-scan phase timings on scan responses and structured `scan_timing` worker log lines
 - [x] Multi-page scan time budget (`SCAN_MAX_SECONDS`)
 - [x] SSRF hardening: scheme/credential/length validation, optional private-target blocking, post-redirect final-URL revalidation (`SCAN_ALLOW_PRIVATE_TARGETS`)
@@ -277,3 +281,8 @@ for the scope and evidence of the December 5, 2026 production check.
 - [x] Remove crawl-memory/history DB query amplification and progress write amplification
 - [x] Make dashboard scanning poll a lightweight status payload instead of full issue lists
 - [x] Add performance indexes, connection pooling, rate limiting, and metrics/slow-scan observability
+- [x] Full project audit and fixes ([report](../audits/2026-12-30-full-project-audit.md))
+- [x] Send password-reset emails ([guide](../guides/account-emails.md))
+- [x] Confirm the email address at sign-up, so that nobody can register with another person's email
+- [ ] Test real Brevo emails on the live servers
+- [ ] Dark theme, more densities, sitemap scans, Anthropic provider and automatic suggestions (shown as "Coming soon")

@@ -3,6 +3,8 @@
 import {
   createContext,
   useContext,
+  useEffect,
+  useRef,
   type ReactNode,
 } from "react"
 import {
@@ -11,7 +13,9 @@ import {
   signOut as authSignOut,
   useSession,
 } from "next-auth/react"
+import { onSessionEnded } from "@/lib/api"
 import { logout, type AuthUser } from "@/lib/auth"
+import { authErrorMessage } from "@/lib/auth-errors"
 
 type AuthStatus = "loading" | "authenticated" | "anonymous"
 
@@ -24,7 +28,7 @@ type AuthContextValue = {
     password: string,
     remember?: boolean
   ) => Promise<void>
-  signUp: (name: string, email: string, password: string) => Promise<void>
+  confirmEmail: (token: string, password: string) => Promise<void>
   signInWithGoogle: (callbackUrl?: string) => Promise<void>
   signOut: () => Promise<void>
 }
@@ -57,31 +61,49 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
       }
     : null
 
+  const tokenRef = useRef(token)
+  tokenRef.current = token
+  const isSigningOut = useRef(false)
+
+  useEffect(
+    () =>
+      onSessionEnded((endedToken) => {
+        // A late answer to an earlier login must not end the present one.
+        if (endedToken !== tokenRef.current || isSigningOut.current) return
+        isSigningOut.current = true
+        const page = encodeURIComponent(window.location.pathname + window.location.search)
+        authSignOut({ callbackUrl: `/login?error=session_ended&callbackUrl=${page}` }).catch(() => {
+          // The website could not be reached. The next refused request tries again.
+          isSigningOut.current = false
+        })
+      }),
+    []
+  )
+
   async function signIn(email: string, password: string, remember = false) {
     const response = await authSignIn("credentials", {
       email,
       password,
-      mode: "login",
       remember: remember ? "true" : "false",
       redirect: false,
     })
 
     if (!response?.ok) {
-      throw new Error("Invalid email or password.")
+      throw new Error(authErrorMessage(response?.error, "Invalid email or password."))
     }
   }
 
-  async function signUp(name: string, email: string, password: string) {
+  /** Confirm the address with the emailed link, and log in at the same time. */
+  async function confirmEmail(token: string, password: string) {
     const response = await authSignIn("credentials", {
-      name,
-      email,
+      verificationToken: token,
       password,
-      mode: "signup",
+      remember: "true",
       redirect: false,
     })
 
     if (!response?.ok) {
-      throw new Error("Unable to create account. The email may already be registered.")
+      throw new Error(authErrorMessage(response?.error, 'The password is not correct. If you do not know it, use "Forgot password?".'))
     }
   }
 
@@ -92,10 +114,19 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
   }
 
   async function signOut() {
-    if (token) {
-      await logout(token)
+    // A running scan keeps asking the API. Its refused request must not show
+    // "Your login has ended" to a user who logs out.
+    isSigningOut.current = true
+    try {
+      if (token) {
+        // The backend ends the session on its side. If it is down, the user must
+        // still be logged out on this computer.
+        await logout(token).catch(() => undefined)
+      }
+      await authSignOut({ redirect: false })
+    } finally {
+      isSigningOut.current = false
     }
-    await authSignOut({ redirect: false })
   }
 
   return (
@@ -105,7 +136,7 @@ function AuthContextProvider({ children }: { children: ReactNode }) {
         user,
         token,
         signIn,
-        signUp,
+        confirmEmail,
         signInWithGoogle,
         signOut,
       }}
