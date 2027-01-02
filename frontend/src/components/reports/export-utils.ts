@@ -13,11 +13,14 @@ function escapeCSV(value: string | number): string {
   return str
 }
 
+/** Excel reads letters such as "é" correctly only when a file starts with this invisible mark. */
+const EXCEL_UTF8_MARK = "\uFEFF"
+
 export function buildCSV(report: ReportViewData): string {
   const lines: string[] = []
   const { meta, severityBreakdown, wcagPrinciples, pagesData, categoriesData, aiSuggestions } = report
 
-  lines.push("AccessAudit Scan Report")
+  lines.push(`${EXCEL_UTF8_MARK}AccessAudit Scan Report`)
   lines.push("")
   lines.push(`URL,${escapeCSV(meta.url)}`)
   lines.push(`Date,${escapeCSV(meta.scanDate)}`)

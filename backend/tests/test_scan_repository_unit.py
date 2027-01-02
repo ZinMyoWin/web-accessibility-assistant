@@ -416,3 +416,33 @@ def test_the_scan_list_is_sorted_before_it_is_cut_into_pages(sort, first_page):
     )
 
     assert [item.requested_url for item in response.items] == [f"https://{name}" for name in first_page]
+
+
+@pytest.mark.parametrize(
+    ("search", "found"),
+    [
+        ("a_a", {"https://example.com/a_a"}),
+        ("%", {"https://example.com/100%"}),
+        ("\\", {"https://example.com/back\\slash"}),
+        ("/A", {"https://example.com/a_a", "https://example.com/aga"}),
+        ("final_address", {"https://example.com/aga"}),
+    ],
+)
+def test_the_search_reads_special_characters_as_normal_text(search, found):
+    session = _session()
+    user_id = uuid4()
+    for path in ("a_a", "aga", "100%", "back\\slash"):
+        session.add(
+            _scan_run(
+                user_id=user_id,
+                requested_url=f"https://example.com/{path}",
+                final_url="https://example.com/final_address" if path == "aga" else None,
+            )
+        )
+    session.commit()
+
+    response = scan_repository.list_saved_scans(
+        session, user_id=user_id, limit=10, offset=0, q=search
+    )
+
+    assert {item.requested_url for item in response.items} == found

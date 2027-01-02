@@ -16,6 +16,21 @@ describe("AiProviderSection", () => {
     expect(screen.getByRole("switch", { name: "Generate suggestions automatically" })).toBeInTheDocument()
   })
 
+  it("says at once that no key is left after Clear, and shows a new key again", () => {
+    const saved = makePreferences({ has_api_key: true })
+    const { rerender } = render(<AiProviderSection draft={saved} updateDraft={vi.fn()} />)
+    expect(screen.getByText("Configured")).toBeInTheDocument()
+    expect(screen.getByText("Connected")).toBeInTheDocument()
+
+    rerender(<AiProviderSection draft={{ ...saved, api_key: "", clear_api_key: true }} updateDraft={vi.fn()} />)
+    expect(screen.getByText("Not configured")).toBeInTheDocument()
+    expect(screen.queryByText("Connected")).not.toBeInTheDocument()
+    expect(screen.getByLabelText("API Key")).toHaveAttribute("placeholder", "Enter API key")
+
+    rerender(<AiProviderSection draft={{ ...saved, api_key: "new-key", clear_api_key: false }} updateDraft={vi.fn()} />)
+    expect(screen.getByText("Configured")).toBeInTheDocument()
+  })
+
   it("uses the chosen provider for suggestions as well", () => {
     const updateDraft = vi.fn()
     render(<AiProviderSection draft={makePreferences()} updateDraft={updateDraft} />)

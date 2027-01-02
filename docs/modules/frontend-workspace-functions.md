@@ -72,7 +72,7 @@ The [AI tab](../../frontend/src/components/reports/AiSuggestionsTab.tsx) obtains
 
 [ExportBar](../../frontend/src/components/reports/ExportBar.tsx) invokes functions from [export-utils.ts](../../frontend/src/components/reports/export-utils.ts):
 
-- `escapeCSV(value)` quotes values containing comma, quote or newline and doubles embedded quotes. `buildCSV(report)` assembles report metadata, breakdowns, page findings, categories and the report's AI suggestion array. This is CSV syntax escaping; it does not neutralize spreadsheet formula prefixes in untrusted cell values.
+- `escapeCSV(value)` quotes values containing comma, quote or newline and doubles embedded quotes. It puts `'` before text that starts like a formula, so a spreadsheet program shows it as text. `buildCSV(report)` assembles report metadata, breakdowns, page findings, categories and the report's AI suggestion array. The text starts with an invisible mark (`\uFEFF`). It tells Excel that the file uses UTF-8, the usual way to save letters of all languages. Without it, Excel can show `é` as `Ã©`.
 - `downloadCSV(report)` builds a CSV Blob, creates and clicks a temporary download link, then removes it and revokes the object URL. ExportBar shows a success toast after calling it; it does not await confirmation that the browser saved a file.
 - `printReport()` calls `window.print()`. `exportPDF(report)` temporarily changes the document title, calls the same print dialog, and restores the title after one second. Saving a PDF depends on the user's browser print destination.
 

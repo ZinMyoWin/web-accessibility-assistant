@@ -94,6 +94,7 @@ export default function DashboardPage() {
           progress={progress}
           progressText={progressText}
           progressState={progressState}
+          animate={!preferences.reduced_motion}
         />
 
         <QueuePanel

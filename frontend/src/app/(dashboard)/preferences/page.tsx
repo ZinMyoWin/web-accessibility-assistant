@@ -11,6 +11,7 @@ import { AppearanceSection } from "@/components/preferences/AppearanceSection"
 import { DangerZoneSection } from "@/components/preferences/DangerZoneSection"
 import { SaveBar } from "@/components/preferences/SaveBar"
 import { Auth0LinkSection } from "@/components/preferences/Auth0LinkSection"
+import { ApiError } from "@/lib/api-error"
 import { usePreferences, type AppPreferences } from "@/lib/contexts/PreferencesContext"
 
 export default function PreferencesPage() {
@@ -59,8 +60,10 @@ export default function PreferencesPage() {
       setDraft({ ...saved, ...laterChanges })
       setDirty(Object.keys(laterChanges).length > 0)
       showToast("Preferences saved")
-    } catch {
-      showToast("Failed to save preferences")
+    } catch (error) {
+      // Status 422: the server does not accept a value, and its message says which one.
+      const isWrongValue = error instanceof ApiError && error.status === 422
+      showToast(isWrongValue ? error.message : "Failed to save preferences")
     } finally {
       setSaving(false)
     }

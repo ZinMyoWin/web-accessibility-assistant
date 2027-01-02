@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from app.db import get_db_session
@@ -56,6 +56,25 @@ def test_new_preferences_row_has_notification_defaults():
     assert prefs.notify_score_threshold_enabled is False
     assert prefs.notify_score_threshold == 70
     assert prefs.notify_severities == ["high"]
+
+
+@pytest.mark.parametrize("read_or_reset", [get_preferences, reset_preferences])
+def test_first_request_works_when_another_one_creates_the_row_first(tmp_path, read_or_reset):
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'preferences.db'}")
+    User.__table__.create(engine)
+    AppPreferences.__table__.create(engine)
+    session, other_session = sessionmaker(bind=engine)(), sessionmaker(bind=engine)()
+    user_id = _user(session).id
+
+    @event.listens_for(session, "before_flush", once=True)
+    def other_request_is_faster(*_):
+        other_session.add(AppPreferences(user_id=user_id, crawl_depth=7))
+        other_session.commit()
+
+    prefs = read_or_reset(session, user_id)
+
+    assert prefs.crawl_depth == 7
+    assert session.query(AppPreferences).count() == 1
 
 
 def test_partial_update_roundtrip_persists_notification_preferences():

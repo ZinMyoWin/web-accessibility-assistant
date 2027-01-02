@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 from uuid import UUID
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import ColumnElement, Select, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.scan import ScanIssueRecord, ScanRun
@@ -32,6 +32,18 @@ _SCAN_SORT_COLUMNS = {
 }
 
 
+def url_contains(text: str) -> ColumnElement[bool]:
+    """Find scans by a part of their address, in capital or small letters.
+
+    For a database, "%" means "any text" and "_" means "any letter". With
+    ``autoescape`` they are only the characters that the user typed.
+    """
+    return or_(
+        ScanRun.requested_url.icontains(text, autoescape=True),
+        ScanRun.final_url.icontains(text, autoescape=True),
+    )
+
+
 def list_saved_scans(
     session: Session,
     *,
@@ -50,13 +62,7 @@ def list_saved_scans(
     if mode:
         base_query = base_query.where(ScanRun.mode == mode)
     if q:
-        search = f"%{q}%"
-        base_query = base_query.where(
-            or_(
-                ScanRun.requested_url.ilike(search),
-                ScanRun.final_url.ilike(search),
-            )
-        )
+        base_query = base_query.where(url_contains(q))
 
     total = session.scalar(select(func.count()).select_from(base_query.subquery())) or 0
 

@@ -1,6 +1,6 @@
 # Second bug hunt (31 December 2026)
 
-This file lists 25 bugs that the [first audit](2026-12-30-full-project-audit.md) did not find. **All 7 serious bugs and all 10 medium bugs are fixed, and H9 with them. The other 7 are small and still open.** What was done stands under [Fix results](#fix-results). For each bug you can read what the user sees, why it happens, how it was proved, and how to fix it.
+This file lists 25 bugs that the [first audit](2026-12-30-full-project-audit.md) did not find. **All 25 are fixed.** What was done stands under [Fix results](#fix-results). For each bug you can read what the user sees, why it happens, how it was proved, and how to fix it.
 
 The first audit used the letters A to F. This one continues with G, H and I, so every bug has its own name.
 
@@ -23,7 +23,7 @@ The first audit used the letters A to F. This one continues with G, H and I, so 
 | --- | --- | ---: | --- |
 | High: wrong results, or a main feature that does not work | G1, G2, G3, G6, H1, H2, I1 | 7 | all 7 |
 | Medium: a problem in some situations | G4, G5, H3, H4, H5, H6, H7, I2, I3, I4 | 10 | all 10 |
-| Low: small or rare | H8, H9, H10, H11, H12, I5, I6, I7 | 8 | H9 |
+| Low: small or rare | H8, H9, H10, H11, H12, I5, I6, I7 | 8 | all 8 |
 
 ## How it was tested
 
@@ -133,11 +133,11 @@ The first audit used the letters A to F. This one continues with G, H and I, so 
 
 | # | What the user sees | Why | Fix |
 | --- | --- | --- | --- |
-| H8 (Low) | The search box in the scan history shows `Search by URL or domain\u2026`. | `\u2026` is a code for "…", but it is not translated in this kind of text. | Type the real character "…". |
-| H9 (Low) | When the server is restarting, the message is `Unexpected token '<' … is not valid JSON`. | The hosting service answers with a web page, and the code tries to read it as data. | Use the shared error function from H1. |
-| H10 (Low) | After clicking "Clear" for the AI key, the label still says "Configured" until you save. | The label looks only at the saved value. | Also look at `clear_api_key`. |
-| H11 (Low) | Turning off "Animate scan progress" does not stop the animation of the bar. | The setting is only given to the notifications, not to the bar. The bar still moved for 0.4 seconds per step. | Give the setting to `ProgressPanel` too. |
-| H12 (Low) | Letters such as é may look wrong when the CSV file is opened in Excel. | The file does not start with the mark that tells Excel which alphabet is used. The missing mark was checked, but the file was not opened in Excel. | Write that mark (`\uFEFF`) at the start. |
+| H8 (Low, fixed) | The search box in the scan history shows `Search by URL or domain\u2026`. | `\u2026` is a code for "…", but it is not translated in this kind of text. | Type the real character "…". |
+| H9 (Low, fixed) | When the server is restarting, the message is `Unexpected token '<' … is not valid JSON`. | The hosting service answers with a web page, and the code tries to read it as data. | Use the shared error function from H1. |
+| H10 (Low, fixed) | After clicking "Clear" for the AI key, the label still says "Configured" until you save. | The label looks only at the saved value. | Also look at `clear_api_key`. |
+| H11 (Low, fixed) | Turning off "Animate scan progress" does not stop the animation of the bar. | The setting is only given to the notifications, not to the bar. The bar still moved for 0.4 seconds per step. | Give the setting to `ProgressPanel` too. |
+| H12 (Low, fixed) | Letters such as é may look wrong when the CSV file is opened in Excel. | The file does not start with the mark that tells Excel which alphabet is used. The missing mark was checked, but the file was not opened in Excel. | Write that mark (`\uFEFF`) at the start. |
 
 ## I. API problems
 
@@ -174,9 +174,9 @@ The first audit used the letters A to F. This one continues with G, H and I, so 
 
 | # | What happens | Proof | Fix |
 | --- | --- | --- | --- |
-| I5 (Low) | The very first visit of a new user can fail when two requests ask for the preferences at once. | 8 of 64 simultaneous first requests gave status 500. | When the row exists already, read it again. |
-| I6 (Low) | Searching for `%` or `_` finds everything, because the database reads them as "any text" and "any letter". | Searching `a_a` found 3 scans with "aga" in the address. | Mark these characters as normal text. |
-| I7 (Low) | Some input is not checked. | The address `http://[abc` in the scan queue, and a search with an invisible zero character, gave status 500. An address of 300,000 characters and a scan mode called "banana" were saved. | Check the form and length, and answer with a clear message (status 422). |
+| I5 (Low, fixed) | The very first visit of a new user can fail when two requests ask for the preferences at once. | 8 of 64 simultaneous first requests gave status 500. | When the row exists already, read it again. |
+| I6 (Low, fixed) | Searching for `%` or `_` finds everything, because the database reads them as "any text" and "any letter". | Searching `a_a` found 3 scans with "aga" in the address. | Mark these characters as normal text. |
+| I7 (Low, fixed) | Some input is not checked. | The address `http://[abc` in the scan queue, and a search with an invisible zero character, gave status 500. An address of 300,000 characters and a scan mode called "banana" were saved. | Check the form and length, and answer with a clear message (status 422). |
 
 ## Suspected, but not a bug
 
@@ -203,11 +203,18 @@ Each fix started with a test that failed because of the bug. Afterwards the trie
 | H5: leave and come back | "Ready to scan", and "Running" in the history until a reload | The dashboard follows the scan again, and the history updates itself |
 | H6: change while saving | The second change jumped back | It stays, and "You have unsaved changes" is shown |
 | H7: ended login | Only an error text | The login page says "Your login has ended. Log in again to continue." After the login you are back on the same page |
+| H8: search box | `Search by URL or domain\u2026` | "Search by URL or domain…" |
 | H9: server answers with a web page | "Unexpected token '<'" | "The server is not available right now. It may be starting up. Try again in a minute." |
+| H10: "Clear" for the AI key | "Configured" until you save | "Not configured" at once. Discard brings "Configured" back, and Save removes the key |
+| H11: animation of the bar | 0.4 seconds per step, also when turned off | No animation when turned off, and 0.4 seconds when turned on |
+| H12: CSV file | No mark at the start | The file starts with the mark, and `é` is read correctly as UTF-8. It was not opened in Excel |
 | I1: slow AI | Another user waited 11.1 seconds | 0.3 seconds. Each user can start 10 AI requests per minute (`RATE_LIMIT_REPAIR_PER_MINUTE`) |
 | I2: restart during a scan | "Running" for ever | "The server restarted. Please scan again." A scan that you had asked to cancel becomes "Cancelled" |
 | I3: unusual AI answers | 7 of 8 gave status 500 | 10 answers were tried, none gave status 500. An answer that we can use is saved. The others give status 502 with a clear message |
 | I4: double sign-up | 16 of 20 gave status 500 | 4 accounts were made, and the other 16 requests got "An account with this email already exists". Five Google logins at once gave one account |
+| I5: first visit | 8 of 64 first requests gave status 500 | All 64 worked, and each user has one row of preferences |
+| I6: search | `a_a` also found "aga" | `a_a` finds only "a_a", and `%` finds only addresses with a `%` |
+| I7: input that is not checked | Status 500, or nonsense was saved | 9 kinds of wrong input were tried. Each gave status 422 with a clear message |
 
 ### Good to know
 
@@ -220,10 +227,13 @@ Each fix started with a test that failed because of the bug. Afterwards the trie
 - **Problems without a rule number**, such as general good advice, are still counted under "Robust". That was so before, and is a choice to make later.
 - **A waiting AI request still uses one of the server's 40 workers.** Workers handle requests, and they are not the same as database connections. With very many users at once this could become the next limit.
 - **A single-page scan also keeps its database connection while it runs**, but only in `background` mode. The live server should use `worker` mode, where this does not happen. Place: `backend/app/api/scans.py`.
+- **Accounts that saved the scan mode "Sitemap" now see "Single page".** Older versions let people choose it, but the scanner always treated it as a single page. Nothing changes for their scans.
+- **The limits for text are wide.** An address can have 2048 characters and an API key 512. Settings that were saved before and are longer can still be read, but must be shortened before the next save.
+- **Every message on the preferences page has a check mark,** also an error message. That was so before. It is a small thing to improve later.
 
 ## Suggested order for fixing
 
-The 7 serious bugs, the 10 medium bugs and H9 are done. Only number 5 is left, without H9. This was the full order:
+Everything is done. This was the order:
 
 1. **Correct results first:** G1, G6, G3 with G4, and G2. A tool that measures accessibility must be right.
 2. **What every user meets:** H1 with H9, H2 and H3.
@@ -231,7 +241,7 @@ The 7 serious bugs, the 10 medium bugs and H9 are done. Only number 5 is left, w
 4. **Comfort:** H4, H5, H6, H7 and G5.
 5. **Small ones together:** H8, H10, H11, H12, I5, I6 and I7.
 
-Each fix should start with a test that fails because of the bug. When the fix works, the same test passes and protects against the bug coming back.
+Each fix started with a test that failed because of the bug. The same test now passes, and protects against the bug coming back.
 
 ## What was not checked
 
