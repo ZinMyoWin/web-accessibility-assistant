@@ -247,6 +247,7 @@ Responsibilities:
 - create the FastAPI app
 - configure CORS
 - register feature routers from `backend/app/api/`
+- give a clear answer (status 422) when the input is wrong
 
 Settings live in `backend/app/config.py`. HTTP checks live in `api/dependencies.py`; scan background execution and shared queue callbacks live in `services/scan_jobs.py`.
 
@@ -282,6 +283,10 @@ Current routes:
 - `POST /preferences/reset`
 - `GET /scans/{scan_id}/repair-suggestion-groups`
 - `POST /scans/{scan_id}/repair-suggestion-groups/{group_key}/generate`
+
+### `backend/app/schemas/input_rules.py`
+
+Rules for text that comes from outside: maximum length, the form of a web address, and no characters that PostgreSQL cannot save. The other schemas use these rules, so wrong input never reaches the database.
 
 ### `backend/app/schemas/scan.py`
 

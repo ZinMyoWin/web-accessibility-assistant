@@ -44,7 +44,7 @@ The AI, crawl, WCAG, notification and appearance sections receive the current `d
 
 ### AI provider
 
-[AiProviderSection](../../frontend/src/components/preferences/AiProviderSection.tsx) selects a displayed provider, model, active suggestion provider, automatic-generation flag and API key. Choosing a provider also selects the first model listed for that provider. Typing a key sends `{api_key: value, clear_api_key: false}` to the draft; Clear sends an empty key plus `clear_api_key: true`. The context omits an unchanged blank replacement key unless explicit clearing is requested; see the [key handling reference](frontend-auth-preferences-functions.md#updatepreferencesnewprefs-and-api-key-handling). The section's “Connected” marker follows the selected active provider value; it is not a live connectivity check.
+[AiProviderSection](../../frontend/src/components/preferences/AiProviderSection.tsx) selects a displayed provider, model, active suggestion provider, automatic-generation flag and API key. Choosing a provider also selects the first model listed for that provider. Typing a key sends `{api_key: value, clear_api_key: false}` to the draft; Clear sends an empty key plus `clear_api_key: true`. The label then says “Not configured” at once, although the saved key is removed only with Save. Discard brings it back. The context omits an unchanged blank replacement key unless explicit clearing is requested; see the [key handling reference](frontend-auth-preferences-functions.md#updatepreferencesnewprefs-and-api-key-handling). The section's “Connected” marker follows the selected active provider value and the key; it is not a live connectivity check.
 
 ### Crawl defaults
 
@@ -60,7 +60,7 @@ Numeric inputs declare HTML minimum/maximum values. Their change callbacks conve
 
 ### Appearance and destructive actions
 
-[AppearanceSection](../../frontend/src/components/preferences/AppearanceSection.tsx) writes theme and lowercased density, and its animation switch writes the inverse to `reduced_motion`. The inspected dashboard passes `!reduced_motion` to its scan-notification component. Selecting a theme or density in this section alone does not prove it is applied globally.
+[AppearanceSection](../../frontend/src/components/preferences/AppearanceSection.tsx) writes theme and lowercased density, and its animation switch writes the inverse to `reduced_motion`. The dashboard passes `!reduced_motion` to its scan notifications and to the progress bar (`ProgressPanel`). Selecting a theme or density in this section alone does not prove it is applied globally.
 
 [DangerZoneSection](../../frontend/src/components/preferences/DangerZoneSection.tsx) receives `onClearHistory`, `onResetPreferences`, and `onToast`. Each action has a confirmation dialog. Confirming calls the supplied asynchronous action and reports success or failure through a toast. The page delegates clearing to context `clearScanHistory()` and resetting to `resetPreferences()`; on successful reset it also clears dirty so the draft can synchronize to the returned defaults. The dialogs close through their controls while the operation runs. The backend owns actual deletion and reset semantics.
 
