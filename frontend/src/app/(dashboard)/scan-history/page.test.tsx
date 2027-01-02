@@ -43,6 +43,16 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+describe("Scan history search", () => {
+  it("shows the hint with a real … character", async () => {
+    answerWith([makeSavedScanDetail()])
+    await openPage()
+
+    expect(screen.getByRole("searchbox", { name: "Search scans by URL or domain" }))
+      .toHaveAttribute("placeholder", "Search by URL or domain…")
+  })
+})
+
 describe("Scan history order", () => {
   it("asks the API for the chosen order and goes back to page 1", async () => {
     answerWith([makeSavedScanDetail()], 25)

@@ -73,7 +73,7 @@ export function ScanHistoryFilterBar({
         <Input
           type="search"
           aria-label="Search scans by URL or domain"
-          placeholder="Search by URL or domain\u2026"
+          placeholder="Search by URL or domain…"
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
           className="h-11 bg-background pl-10 text-sm"
