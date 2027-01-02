@@ -36,7 +36,15 @@ from app.repositories.scan_repository import (
     worker_scan_is_stale,
 )
 from app.schemas.history import SavedScanListResponse, SavedScanResponse
-from app.schemas.scan import ScanPageRequest, ScanPageResponse, ScanQueuePageRequest
+from app.schemas.input_rules import StorableText
+from app.schemas.scan import (
+    ScanMode,
+    ScanPageRequest,
+    ScanPageResponse,
+    ScanQueuePageRequest,
+    ScanStatus,
+)
+from app.utils.url_utils import MAX_URL_LENGTH
 from app.services.page_scanner import ScanError, ScanOptions, scan_page
 from app.services.scan_options_resolver import resolve_scan_settings
 from app.services import rate_limit
@@ -195,9 +203,9 @@ def scan_single_page(
 def get_scans(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    status: str | None = Query(default=None),
-    mode: str | None = Query(default=None),
-    q: str | None = Query(default=None),
+    status: ScanStatus | None = Query(default=None),
+    mode: ScanMode | None = Query(default=None),
+    q: StorableText | None = Query(default=None, max_length=MAX_URL_LENGTH),
     sort: ScanSort = Query(default="newest"),
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db_session),

@@ -39,6 +39,9 @@ describe("Preferences page", () => {
       const body = JSON.parse(String(init.body))
       bodies.push(body)
       const status = await new Promise<number>((resolve) => { release = resolve })
+      if (status === 422) {
+        return Response.json({ detail: [{ loc: ["body", "email_address"], msg: "Value error, The email address is too long." }] }, { status })
+      }
       if (status !== 200) return new Response(null, { status })
       saved = { ...saved, ...body }
       return Response.json(saved)
@@ -93,5 +96,16 @@ describe("Preferences page", () => {
     expect(screen.getByLabelText("Crawl depth")).toHaveValue(5)
     expect(screen.getByLabelText("Request delay (ms)")).toHaveValue(900)
     expect(screen.getByRole("button", { name: "Save preferences" })).toBeEnabled()
+    expect(screen.getByText("Failed to save preferences")).toBeInTheDocument()
+  })
+
+  it("says what is wrong when the server does not accept a value", async () => {
+    const page = await openPageWithSlowSave()
+    page.change("Crawl depth", "5")
+    page.save()
+    await page.answer(422)
+
+    expect(screen.getByText("The email address is too long.")).toBeInTheDocument()
+    expect(screen.getByText("You have unsaved changes")).toBeInTheDocument()
   })
 })

@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react"
 import { apiFetch } from "@/lib/api"
+import { ApiError, getApiErrorMessage } from "@/lib/api-error"
 import { useAuth } from "@/lib/contexts/AuthContext"
 
 export interface AppPreferences {
@@ -155,7 +156,8 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       })
 
       if (!response.ok) {
-        throw new Error("Failed to save preferences.")
+        const message = await getApiErrorMessage(response, "Failed to save preferences.")
+        throw new ApiError(message, response.status)
       }
 
       const updated = (await response.json()) as AppPreferences

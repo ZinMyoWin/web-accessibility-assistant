@@ -3,8 +3,11 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api import auth, preferences, repairs, scans, system
 from app.api.mcp import router as mcp_router
@@ -25,6 +28,22 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Web Accessibility Assistant API", lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def describe_wrong_input(_request: Request, error: RequestValidationError) -> JSONResponse:
+    """Say what is wrong, but do not send the input back.
+
+    FastAPI repeats the input in its answer. That fails when the input is not
+    normal text, and it would also repeat a password.
+    """
+    details = [
+        {key: value for key, value in detail.items() if key != "input"}
+        for detail in error.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(details)})
+
+
 app.include_router(mcp_router)
 app.include_router(system.router)
 app.include_router(scans.router)

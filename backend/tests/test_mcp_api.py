@@ -248,9 +248,18 @@ def test_scans_and_issues_are_bounded_scoped_and_exclude_sensitive_columns(api):
         event.remove(engine, "before_cursor_execute", capture)
 
 
+@pytest.mark.parametrize(("search", "found"), [("_", 0), ("%25", 0), ("%5C", 0), ("EXAMPLE", 1)])
+def test_search_reads_special_characters_as_normal_text(api, search, found):
+    client, _, _, _, _ = api
+    link(api)
+    seed_scan(api, issues=0)
+    response = client.get(f"/mcp/scans?q={search}", headers=headers())
+    assert response.json()["total"] == found
+
+
 @pytest.mark.parametrize("path", [
     "/mcp/scans?limit=21", "/mcp/scans?offset=-1", "/mcp/scans?offset=100001",
-    "/mcp/scans?status=unknown", "/mcp/scans?q=" + "x" * 201,
+    "/mcp/scans?status=unknown", "/mcp/scans?q=" + "x" * 201, "/mcp/scans?q=%00",
     "/mcp/scans/not-a-uuid", f"/mcp/scans/{uuid4()}/issues?limit=51",
     f"/mcp/scans/{uuid4()}/issues?severity=critical",
 ])

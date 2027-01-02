@@ -17,6 +17,8 @@ from app.repositories.auth_repository import get_user_for_token
 from app.repositories.mcp_repository import (
     dialect_insert, enforce_mcp_rate_limit, get_mcp_scan, list_mcp_issues, list_mcp_scans,
 )
+from app.schemas.input_rules import StorableText
+from app.schemas.scan import ScanStatus
 from app.services.mcp_auth import mcp_identity_key, verify_mcp_assertion
 
 router = APIRouter(prefix="/mcp", tags=["MCP internal bridge"])
@@ -116,8 +118,8 @@ def identity(user_id: UUID = Depends(_mcp_user)):
 def scans(
     limit: int = Query(default=10, ge=1, le=20),
     offset: int = Query(default=0, ge=0, le=100000),
-    status: Literal["queued", "running", "complete", "error", "cancelled"] | None = None,
-    q: str | None = Query(default=None, max_length=200),
+    status: ScanStatus | None = None,
+    q: StorableText | None = Query(default=None, max_length=200),
     user_id: UUID = Depends(_mcp_user),
     db: Session = Depends(get_db_session),
 ):

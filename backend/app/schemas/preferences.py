@@ -1,4 +1,9 @@
+from typing import Annotated, get_args
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.schemas.input_rules import IgnoredUrlPatterns, text_rule
+from app.schemas.scan import ScanMode
 
 NOTIFY_SEVERITY_CHOICES = (
     "critical",
@@ -65,7 +70,25 @@ class AppPreferencesBase(BaseModel):
 
 
 class AppPreferencesUpdate(AppPreferencesBase):
-    api_key: str | None = None
+    """What may be saved. The answer is less strict, so that settings saved by an
+    older version can still be read."""
+
+    ai_provider: Annotated[str, text_rule("The AI provider", max_length=64)] = "openai"
+    ai_model: Annotated[str, text_rule("The AI model", max_length=128)] = "gpt-4o"
+    active_suggestion_provider: Annotated[
+        str, text_rule("The AI provider", max_length=64)
+    ] = "openai"
+    default_scan_mode: ScanMode = "multi"
+    ignored_url_patterns: IgnoredUrlPatterns = Field(
+        default_factory=lambda: ["/logout", "/admin", "*.pdf"]
+    )
+    wcag_standard: Annotated[str, text_rule("The WCAG standard", max_length=32)] = "wcag21aa"
+    email_address: (
+        Annotated[str, text_rule("The email address", max_length=255)] | None
+    ) = None
+    theme: Annotated[str, text_rule("The theme", max_length=32)] = "light"
+    density: Annotated[str, text_rule("The density", max_length=32)] = "comfortable"
+    api_key: Annotated[str, text_rule("The API key", max_length=512)] | None = None
     clear_api_key: bool = False
 
 
@@ -73,3 +96,9 @@ class AppPreferencesResponse(AppPreferencesBase):
     has_api_key: bool = False  # Tells frontend if a key is currently configured
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("default_scan_mode")
+    @classmethod
+    def show_the_mode_that_scans_use(cls, value: str) -> str:
+        """Older versions could save "sitemap", which scans treat as "single"."""
+        return value if value in get_args(ScanMode) else "single"
