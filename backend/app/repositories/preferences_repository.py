@@ -1,5 +1,6 @@
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.preferences import AppPreferences
@@ -7,13 +8,32 @@ from app.schemas.preferences import AppPreferencesUpdate
 from app.utils.encryption import encrypt_api_key
 
 
-def get_preferences(db: Session, user_id: UUID) -> AppPreferences:
-    prefs = db.query(AppPreferences).filter(AppPreferences.user_id == user_id).first()
-    if not prefs:
-        prefs = AppPreferences(user_id=user_id)
-        db.add(prefs)
+def _find_preferences(db: Session, user_id: UUID) -> AppPreferences | None:
+    return db.query(AppPreferences).filter(AppPreferences.user_id == user_id).first()
+
+
+def _create_default_preferences(db: Session, user_id: UUID) -> AppPreferences:
+    prefs = AppPreferences(user_id=user_id)
+    db.add(prefs)
+    try:
         db.commit()
-        db.refresh(prefs)
+    except IntegrityError:
+        # The website asks for the settings several times at once. Two requests
+        # can both see that there is no row yet, and the database accepts only
+        # the first new row. That row is the right answer for both.
+        db.rollback()
+        existing = _find_preferences(db, user_id)
+        if existing is None:
+            raise
+        return existing
+    db.refresh(prefs)
+    return prefs
+
+
+def get_preferences(db: Session, user_id: UUID) -> AppPreferences:
+    prefs = _find_preferences(db, user_id)
+    if not prefs:
+        prefs = _create_default_preferences(db, user_id)
     elif prefs.skip_previously_scanned_pages is None:
         prefs.skip_previously_scanned_pages = True
         db.commit()
@@ -46,13 +66,9 @@ def update_preferences(
 
 
 def reset_preferences(db: Session, user_id: UUID) -> AppPreferences:
-    existing = db.query(AppPreferences).filter(AppPreferences.user_id == user_id).first()
+    existing = _find_preferences(db, user_id)
     if existing:
         db.delete(existing)
         db.flush()
 
-    prefs = AppPreferences(user_id=user_id)
-    db.add(prefs)
-    db.commit()
-    db.refresh(prefs)
-    return prefs
+    return _create_default_preferences(db, user_id)
