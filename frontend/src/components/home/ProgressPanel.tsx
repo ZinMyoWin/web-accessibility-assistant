@@ -7,12 +7,14 @@ type ProgressPanelProps = {
   progress: number
   progressText: string
   progressState: ProgressState
+  animate?: boolean
 }
 
 export function ProgressPanel({
   progress,
   progressText,
   progressState,
+  animate = true,
 }: ProgressPanelProps) {
   const isActive = progressState === "active"
   const isPaused = progressState === "cancelled" || progressState === "waiting"
@@ -31,7 +33,8 @@ export function ProgressPanel({
       <div role="progressbar" aria-label="Scan progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)} aria-valuetext={progressText} className="relative h-2 overflow-hidden rounded-full bg-muted">
         <div
           className={cn(
-            "h-full rounded-full transition-[width] duration-[400ms] motion-reduce:transition-none",
+            "h-full rounded-full",
+            animate && "transition-[width] duration-[400ms] motion-reduce:transition-none",
             isPaused
               ? "bg-muted-foreground/50"
               : "bg-primary"
